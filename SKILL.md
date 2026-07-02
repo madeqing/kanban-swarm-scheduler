@@ -19,7 +19,7 @@ metadata:
 > 4. ✅ **dim8 实测 8.0/10** —— 独立 judge agent 跑 3 个 test-prompts,sanity 6/6 + 4 个实测命令全过
 > 5. ✅ **总分 74.1 → 79.1**(+5.0,darwin 反模式 #6 标 ⚠️:80% dry_run)
 > 6. ✅ **HL-4 触顶 break** —— 3 轮 Δ 稳定 1.8,见好就收
-> 7. 📋 **3 个新短板待办**(dim8 judge 报):① 600s timeout 缺独立小节 ② waiting_confirm 状态缺 SOP ③ leader-reporting-cadence 6 段模板没内联
+> 7. 📋 **3 个新短板待办**(dim8 judge 报):① wait_max_runtime 超时(默认 1800s)缺独立小节 ② waiting_confirm 状态缺 SOP ③ leader-reporting-cadence 6 段模板没内联
 
 > **v1.8.3 改进(2026-07-02):真业务 task.hermes-tool.json 跑通后最后一坑**
 > 1. ✅ **synth 状态 `blocked` 也视为 done** —— `lib_swarm.wait_for_step` 把 `synth_status in ("done", "archived", "blocked")` 全算完成。背景:synth 发完报告被系统自动标 blocked(没真需要 leader 介入),v1.7 只处理 archived 会让 wait 永远卡死
@@ -304,7 +304,7 @@ python scripts/swarm_drive.py run --task <task.json> --dry-run
 | 失败模式 | 一线修复 | 仍失败兜底 |
 |---|---|---|
 | **verifier fail**(板子上 verifier 标 `failed`)| 看 `state.json::steps[i].verifier_report` 找具体测试失败项,改 task JSON 重跑该 step | `max_step_retries` 用完后进 dead-letter,需手动 `hermes kanban archive` 清理 |
-| **dev 600s 超时** | `ls workflow/<T>/deliverables/` 物理验证产物是否落盘 | 产物已落盘 → Leader 手动 `cat > submission.md <<EOF` 补全;产物未落盘 → 重跑该 step,不调 `max_step_retries` |
+| **dev 超时**(默认 `wait_max_runtime=1800s`)| `ls workflow/<T>/deliverables/` 物理验证产物是否落盘 | 产物已落盘 → Leader 手动 `cat > submission.md <<EOF` 补全;产物未落盘 → 重跑该 step,不调 `max_step_retries` |
 | **synth 标 `blocked`** | **正常状态**!`wait_for_step` 已把 `blocked` 视同 `done`,别等 | 真阻塞时看 synth 的 prompt 是不是缺 `{{xxx}}` 占位符 |
 | **worker 报 "No such file: /path/to/your/repo"** | 走 §6.1.1 占位符修复,回 dry-run | — |
 | **"profile X not found"** | `hermes profile list` 看本机有什么,改 task JSON 的 `profile` 字段 | 没这个 profile 就 `hermes profile add X` 装一个再跑 |
@@ -315,7 +315,7 @@ python scripts/swarm_drive.py run --task <task.json> --dry-run
 > **🔴 CHECKPOINT · 去掉 `--dry-run` 前请确认**:
 > 1. `python scripts/sanity_check.py` 已通过(防 profile 缺失)
 > 2. dry-run 输出无占位符警告(防 worker 收到 `{{xxx}}` 字面)
-> 3. task JSON 的 `steps[*].wait_max_runtime` ≥ 真实耗时估计 × 2(防 600s 超时杀掉已落盘的 dev 产物)
+> 3. task JSON 的 `steps[*].wait_max_runtime` ≥ 真实耗时估计 × 2(默认 1800s,30 分钟;短任务可设 600s 触发超时回收)
 
 ```bash
 # 从任意目录跑(用绝对路径)
@@ -509,6 +509,66 @@ state.json 在 `workflow/<TASK>/` 下。Ctrl+C 后再次 `swarm_drive.py run --t
 - **一线修复**:`ps aux | grep swarm_drive` 查重,kill 多余的
 - **仍失败兜底**:两个进程会同时改 `workflow/<T>/state.json`,覆盖对方写入,产生 silent corruption
 - **根因**:drive 没 file lock,跑前必须自检
+
+### 11.11 卡死/超时/失败救援 SOP(if-then 三段式 · 2026-07-02)
+
+**触发条件**:`swarm_drive.py run` 退出码是 **3 / 4 / 5**(`echo $?` 看),且 `state.json::final_metadata` 有 `blocked_step` / `failed_step` / `failed_reason` 字段。
+
+**默认 `wait_max_runtime = 1800s`(30 分钟)**,由 `lib_swarm.SwarmTopology` 定义(line 179)。**用户**可在 task JSON 里调小到 600s/300s 触发超时回收做连通性测试(`examples/task.valid.json` 就是 `wait_max_runtime: 30`)。
+
+| 退出码 | 失败类型 | 一线修复 | 仍失败兜底 |
+|---|---|---|---|
+| **3 = blocked** | worker 真要 leader 决定(板子上 `blocked` task)| **必看** §11.11.1 救援命令清单 | 改完决策 → `swarm_drive run` 续跑 |
+| **4 = gave_up** | worker 主动放弃(重试 3 次还失败)| 看 `state.json::final_metadata.failed_reason` 找根因 | 改 task JSON,`swarm_drive run` 重试该 step |
+| **5 = SwarmError**(含 timeout)| `wait_max_runtime` 到了还没完成(默认 1800s) | **先** `ls workflow/<T>/deliverables/` 看产物是否落盘 | 产物已落盘 → Leader 手动 `cat > submission.md` 补全 + `hermes kanban complete`;产物未落盘 → `swarm_drive run` 重跑该 step |
+
+#### 11.11.1 blocked 救援命令清单(`swarm_drive` 自动打印)
+
+当退出码 = 3,drive 末尾会自动打印这段(由 `swarm_drive.py::_print_recovery_hint` 生成):
+
+```bash
+# 1) 看 task 现状
+hermes kanban show <task_id>
+hermes kanban log <task_id>
+
+# 2) 决策后手动介入(四选一)
+hermes kanban unblock <task_id>          # 解除 block,worker 继续
+hermes kanban dispatch <task_id>         # 重新派发
+hermes kanban complete <task_id> --summary '...fix done'    # 标完成(已修过)
+hermes kanban fail <task_id> --reason '...'                  # 标失败
+
+# 3) 恢复 drive(从断点续跑,已完成 step 跳过)
+python scripts/swarm_drive.py run --task <task.json>
+```
+
+**🔴 CHECKPOINT · 救援前**:
+1. **必须**先看 `hermes kanban log <task_id>` 找 block 根因,**不要**无脑 unblock
+2. **不要**手动改 `state.json` —— §11.10 反例 3
+3. `complete` 命令必须带 `--summary` 说明改了什么,否则 verifier 重审会判没改
+
+### 11.11.2 timeout 救援(默认 1800s)
+
+**短任务场景**:你设 `wait_max_runtime: 600` 想测连通性,worker 还没返回就 timeout。
+
+**现象**:
+```
+[drive] step S1-XYZ 错误: SwarmError("step 等待超时 (600s),最后状态: {t_xxx: 'running'}")
+```
+
+**一线修复**:
+```bash
+# 1) 物理验证产物
+ls workflow/<T-XYZ>/deliverables/
+
+# 2) 看 state.json 当前 step 状态
+cat workflow/<T-XYZ>/state.json | python -m json.tool | grep -A5 'steps'
+```
+
+**仍失败兜底**:
+- **产物已落盘** → 手动 `cat > submission.md <<EOF` + `hermes kanban complete <task_id> --summary 'manual fallback'`,然后 `swarm_drive run` 续跑
+- **产物未落盘** → 调大 `wait_max_runtime` 到 1800,改 task JSON,`swarm_drive run` 重跑(从断点)
+
+**根因**:LibSwarm 守的 1800s 是为"LLM 跑长任务"设的,真业务小工具(单元测试)反而要主动调小,这是 user / leader 的责任
 
 ---
 
