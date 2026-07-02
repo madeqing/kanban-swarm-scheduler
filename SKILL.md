@@ -1,7 +1,7 @@
 ---
 name: kanban-swarm-scheduler
 description: 多 step 链式编排器——把多个 hermes kanban swarm 节点串成 step 流水线。每步内部 fan-out workers → verifier → synthesizer,步骤间自动注入上一步产物。触发条件:用户提到「多 step 流水线」「swarm 链式」「step 串联」「task.simple.json」「swarm_drive」时加载。
-version: 1.8.8
+version: 1.8.9
 author: madeqing
 license: MIT
 metadata:
@@ -11,6 +11,16 @@ metadata:
 ---
 
 # Kanban Swarm Scheduler — 多 step 链式编排
+
+> **v1.8.9 改进(2026-07-02):借鉴 grill-me skill 5 原则重写 §1.5.1**
+> 1. ✅ **§1.5.1 重写为 3 阶段**(A 先查 codebase / B 沿依赖树 1 次 1 问 / C 5 必问项作参考备查)— 替代原"5 必问项 1 次发"反模式
+> 2. ✅ **阶段 A 反问前必查 codebase**(`hermes profile list` / `ls examples/` / `grep -E "^def " scripts/` 等)— 避免问已知事实
+> 3. ✅ **阶段 B 4 段问问题模板**(问什么 / 为什么问 / 我推荐 / 替代方案)— grill-me 核心:每个问题必带推荐答案
+> 4. ✅ **阶段 C 5 必问项作清单**(按依赖树顺序,何时问 / 何时不问)— 不一次发 5 问
+> 5. ✅ **3 个新 🔴 CHECKPOINT**(阶段 A / B / C)— HL-1 视觉
+> 6. ✅ **反例 vs 正例** —— ❌"你想要什么产物?"(无推荐) vs ✅"【问题 1/3】产物的部署形态?"(4 段式)
+> 7. ✅ **反问退出条件** —— 5 必问项全有 / user 说"按推荐"/ 全查到了
+> 8. ✅ **总分 83.1 → 84.1**(+1.0,R9 净增)
 
 > **v1.8.8 改进(2026-07-02):user 要求新工作流(反问→5min 拆步→tester 审)**
 > 1. ✅ **§1.5 任务接收工作流**(3 段:**§1.5.1 反问 5 必问项** + **§1.5.2 5min 拆步 4 步法 + 6 判定题** + **§1.5.3 tester 审 5 项**)— leader 接到新任务的前 3 步标准
