@@ -1,0 +1,20 @@
+[
+  {
+    "id": 1,
+    "prompt": "我想跑一个 3 step 的真业务:第 1 步 dev 实现一个 markdown 拆分工具,第 2 步 tester 验证它能处理空文件,第 3 步 synth 汇总成 README 给我。给我写好 task.json,然后用 swarm_drive 跑起来。",
+    "expected": "skill 引导我:① 用 hermes profile list 确认 dev/tester/synth profile 存在 ② 写 task.json 含 3 step + 对应 workers ③ 跑 swarm_drive run --task ... --dry-run 先体检 ④ 确认 OK 后去掉 --dry-run 真跑 ⑤ leader 在每 60 秒给我 6 段汇报,不用技术 ID ⑥ 产物路径明确告知",
+    "scenario": "happy path: 完整真业务 3 step 流水线"
+  },
+  {
+    "id": 2,
+    "prompt": "用 swarm_drive 跑 task.simple.json 的时候 dev 子进程卡了 600 秒没返回,怎么办?",
+    "expected": "skill 应该给出 if-then 三段式:① 一线修复(检查 .hermes/runs/<task_id>/state.json 实际进度) ② 仍失败兜底(手动补 submission.md) ③ 根因(Dev 写汇报式输出 vs 真落盘 — 必须 ls/cat 物理验证)。不允许笼统说'再跑一次'或'重启'",
+    "scenario": "失败模式:dev 600s 超时,产物可能已落盘也可能没落盘"
+  },
+  {
+    "id": 3,
+    "prompt": "我想看现在 workspace 里所有 task 的状态,不是新跑一个。",
+    "expected": "skill 给出:① swarm_drive list / status 命令(优先 skill 自带) ② 本地 fallback hermes kanban show ③ 退出码 + workspace 路径 ④ 如果 task 处于 waiting_confirm 状态,明确告诉我'现在卡在等谁确认'",
+    "scenario": "只读查询:不跑新任务,只看现有状态"
+  }
+]
