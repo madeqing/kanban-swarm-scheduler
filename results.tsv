@@ -4,4 +4,8 @@ timestamp	commit	skill	old_score	new_score	status	dimension	note	eval_mode
 2026-07-02Tphase2r1	f1da8f1	kanban-swarm-scheduler	74.1	75.9	keep	dim4	+ 3 explicit CHECKPOINT markers (run/dry-run/resume) HL-1 leverage	dry_run
 2026-07-02Tphase2r2	77d6cea	kanban-swarm-scheduler	75.9	77.7	keep	dim9	+ 4 anti-pattern blacklist (§11.10) HL-2 if-then-3seg	dry_run
 2026-07-02Tphase2r3	84a3799	kanban-swarm-scheduler	77.7	79.5	keep	dim3	+ 5-row failure-mode table (§6.1.2) HL-2 if-then-3seg	dry_run
-2026-07-02Tphase3	84a3799	kanban-swarm-scheduler	79.5	79.1	report	-	dim8 judge实测8.0/10(原本估8.0,加权无变化).总+5.0分	dry_run
+2026-07-02Tphase3	84a3799	kanban-swarm-scheduler	79.5	79.1	report	-	dim8 judge实测8.0/10.总+5.0分	v1.8.6
+2026-07-02Tv187r4	b4a61b8	kanban-swarm-scheduler	79.1	79.6	keep	dim3+5	§11.11 rescue SOP + fix 600s→1800s in 3 places	dry_run
+2026-07-02Tv187r5	ed92366	kanban-swarm-scheduler	79.6	80.6	keep	dim3+5	§6.3.1 7-emoji dict + §6.3.2 waiting_confirm SOP	dry_run
+2026-07-02Tv187r6	e470469	kanban-swarm-scheduler	80.6	82.1	keep	dim2+5	§15 inline 6-段 reporting template + 严禁/必须 4 条	dry_run
+2026-07-02Tv187final	<pending>	kanban-swarm-scheduler	82.1	-	report	-	3轮R4-R6累计+3.0. HL-4触顶(Δ0.5/1.0/1.5全<2),见好就收	v1.8.7

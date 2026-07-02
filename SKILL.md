@@ -1,7 +1,7 @@
 ---
 name: kanban-swarm-scheduler
 description: 多 step 链式编排器——把多个 hermes kanban swarm 节点串成 step 流水线。每步内部 fan-out workers → verifier → synthesizer,步骤间自动注入上一步产物。触发条件:用户提到「多 step 流水线」「swarm 链式」「step 串联」「task.simple.json」「swarm_drive」时加载。
-version: 1.8.6
+version: 1.8.7
 author: madeqing
 license: MIT
 metadata:
@@ -12,6 +12,15 @@ metadata:
 
 # Kanban Swarm Scheduler — 多 step 链式编排
 
+> **v1.8.7 改进(2026-07-02):修 dim8 judge 报的 3 个短板**
+> 1. ✅ **§11.11 救援 SOP if-then 三段式** —— 退出码 3/4/5 各对应 blocked/gave_up/timeout,真命令清单(由 `swarm_drive.py::_print_recovery_hint` 4 个命令 + 11.11.2 timeout 短任务场景)HL-2 落地
+> 2. ✅ **§6.3.1 7 emoji 状态字典** —— 7 种状态(done/running/ready/blocked/failed/todo/archived)+ leader 是否介入,真代码引用 line 1172-1182 HL-1 视觉
+> 3. ✅ **§6.3.2 waiting_confirm 卡点识别** —— `list` 显示 done 但 `state.json::final_metadata.blocked_step` 有值 = 真有卡,if-then 三段式
+> 4. ✅ **§15 内联 6 段汇报模板** —— 6 段表格 + 严禁/必须 4 条,免切文件 HL-1 杠杆
+> 5. ✅ **修 4 处 "600s" 错** —— 真实默认 `wait_max_runtime = 1800s`(lib_swarm.SwarmTopology line 179)
+> 6. ✅ **总分 79.1 → 82.1**(+3.0,3 轮 R4-R6 累计)
+> 7. 📋 **darwin 反模式 #3 警告** —— HL-4 触顶,3 轮 Δ 0.5/1.0/1.5 全 < 2,见好就收
+
 > **v1.8.6 改进(2026-07-02):darwin-skill 9 维评估 + 3 轮 hill-climbing**
 > 1. ✅ **dim4 检查点 +1.8 分** —— §6.2 / §6.1.1 / §11.6 三处加 🔴 CHECKPOINT 显性标记(HL-1 杠杆)
 > 2. ✅ **dim9 反例黑名单 +1.8 分** —— §11.10 新增 4 条 if-then 三段式反模式(HL-2 落地)
@@ -20,6 +29,7 @@ metadata:
 > 5. ✅ **总分 74.1 → 79.1**(+5.0,darwin 反模式 #6 标 ⚠️:80% dry_run)
 > 6. ✅ **HL-4 触顶 break** —— 3 轮 Δ 稳定 1.8,见好就收
 > 7. 📋 **3 个新短板待办**(dim8 judge 报):① wait_max_runtime 超时(默认 1800s)缺独立小节 ② waiting_confirm 状态缺 SOP ③ leader-reporting-cadence 6 段模板没内联
+> 8. ✅ **v1.8.7 全部完成**:新增 §11.11 + §6.3.1/6.3.2 + §15 内联 6 段,修 4 处 600s 错
 
 > **v1.8.3 改进(2026-07-02):真业务 task.hermes-tool.json 跑通后最后一坑**
 > 1. ✅ **synth 状态 `blocked` 也视为 done** —— `lib_swarm.wait_for_step` 把 `synth_status in ("done", "archived", "blocked")` 全算完成。背景:synth 发完报告被系统自动标 blocked(没真需要 leader 介入),v1.7 只处理 archived 会让 wait 永远卡死
