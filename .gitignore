@@ -1,0 +1,25 @@
+# Runtime workspace — task state, dynamic run output
+workflow/tasks/
+workflow/runs/
+
+# Backups and archives
+.bak.*/
+*.bak
+*.tar.gz
+*.zip
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Temporary / LLM transient
+*.tmp
+*.swp
+*.log
