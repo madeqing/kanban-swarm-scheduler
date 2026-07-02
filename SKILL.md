@@ -377,6 +377,37 @@ STEP ID          STATUS         ATTEMPTS   ROOT               SYNTHESIZER
 S1-audit         🔄 running      1          t_c1cbf4ed         t_6d71b7f1
 ```
 
+#### 6.3.1 7 种 emoji 状态字典(2026-07-02 加)
+
+`swarm_drive.py list` / `status` 输出会用到这些 emoji(由 `swarm_drive.py::cmd_list` line 1172-1182 定义):
+
+| Emoji | 状态 | 含义 | leader 介入 |
+|---|---|---|---|
+| ✅ done / completed | task 已完成 | 正常 | 不用 |
+| 🔄 running / in_progress | task 正在跑 | 正常 | 不用 |
+| ⏳ ready | task 准备好待派发 | 正常 | 不用(等 dispatch) |
+| 🚫 blocked | task 卡住等 leader 决定 | **异常** | **必介入**(§11.11.1) |
+| ❌ failed | task 失败 | **异常** | 必介入(§11.11.1) |
+| 📋 todo | task 待启动 | 正常 | 不用 |
+| 📦 archived | task 已归档 | 正常(hermes 自动 archive) | 不用 |
+
+#### 6.3.2 waiting_confirm 卡点识别(2026-07-02 加)
+
+**症状**:`list` 看到 task 标 ✅ done 但 `state.json::final_metadata.blocked_step` 有值。
+
+**根因**:drive 写 state.json 时,**部分 step done 但有 worker blocked**(synth 还没发完报告就被系统标 blocked),drive 把 synth blocked 视同 done(§11.10 changelog v1.8.3 fix)。
+
+**leader 介入 SOP**(if-then 三段式):
+1. **一线**:看 `state.json::final_metadata.blocked_step` 是哪个 step
+2. **决策**:
+   - 真的是 dev 卡了 → §11.11.1 救援命令
+   - 实际产物已落盘 → §11.11 救援 `complete` 标完成
+3. **续跑**:`swarm_drive run --task <task.json>`,已完成 step 跳过
+
+**🔴 CHECKPOINT · 不要**:
+- 看到 ✅ done 就以为全跑通了,**必须**查 `state.json` 是否有 `blocked_step` 残留
+- **不要**手动改 state.json 抹掉 `blocked_step` 字段(§11.10 反例 3)
+
 ### 6.4 (v1.8.4 移除)原来的一键编排 + final.md
 
 **v1.8.4 起已移除此功能**。user 反馈 final.md 这一步骤没意义,
