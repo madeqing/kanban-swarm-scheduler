@@ -239,6 +239,13 @@ python scripts/swarm_drive.py run --task <task.json> --dry-run
 - profile 预检结果(缺哪个 → 给出 2 个修法)
 - **未替换的占位符警告** (`{{xxx}}` 或顶层字段值是 `/path/to/your/repo` / `TODO` 等占位文字)(v1.3 新增)
 
+> **🔴 CHECKPOINT · 占位符警告必须解决**:
+> 警告出现说明 task JSON 里有 `{{xxx}}` 没被 swarm_drive 替换,worker 接到任务会看到字面 `{{target_dir}}`。
+> **不要**忽略警告直接跑,先:
+> 1. 看哪个变量没替换(看 `xxx` 名字)
+> 2. 确认 task JSON 顶层有同名 string 字段,或 `_LEADER_CONFIG.xxx` 嵌套字段
+> 3. 改完再跑一次 dry-run 直到警告消失
+
 #### 6.1.1 占位符警告详解(v1.3 新增)
 
 复制 `examples/task.simple.json` 改一改第一次跑,**最容易栽的坑**就是忘了改 `target_dir`,worker 接到任务真的去扫描字面 `/path/to/your/repo`。dry-run 现在会自动检测两类问题:
@@ -284,6 +291,11 @@ python scripts/swarm_drive.py run --task <task.json> --dry-run
 **如何修**:打开 task JSON,把 `/path/to/your/repo` / `<your-xxx>` / `TODO` 等改成实际值,再跑一次 dry-run 确认没警告了再真跑。
 
 ### 6.2 正式跑
+
+> **🔴 CHECKPOINT · 去掉 `--dry-run` 前请确认**:
+> 1. `python scripts/sanity_check.py` 已通过(防 profile 缺失)
+> 2. dry-run 输出无占位符警告(防 worker 收到 `{{xxx}}` 字面)
+> 3. task JSON 的 `steps[*].wait_max_runtime` ≥ 真实耗时估计 × 2(防 600s 超时杀掉已落盘的 dev 产物)
 
 ```bash
 # 从任意目录跑(用绝对路径)
@@ -434,6 +446,11 @@ S1-audit         🔄 running      1          t_c1cbf4ed         t_6d71b7f1
 ### 11.6 中断恢复
 
 state.json 在 `workflow/<TASK>/` 下。Ctrl+C 后再次 `swarm_drive.py run --task ...` 会从断点续跑(已完成 step 跳过)。
+
+> **🔴 CHECKPOINT · 续跑前**:
+> 1. `cat workflow/<TASK>/state.json` 看当前 step 状态(是 `running` 还是 `waiting_confirm`)
+> 2. 确认 `state.json` 里的 `step_attempts` 没超 `task.json::max_step_retries`,否则新启动会进 dead-letter
+> 3. **不要**手动改 state.json(会破坏 ratchet 链)
 
 ### 11.7 max_step_retries 包含 verifier 失败
 
