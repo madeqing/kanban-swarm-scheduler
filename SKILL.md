@@ -464,6 +464,32 @@ state.json 在 `workflow/<TASK>/` 下。Ctrl+C 后再次 `swarm_drive.py run --t
 
 如果 swarm_step 重试时,swarm 已经创建过但因为 wait 超时而失败,swarm_step **不会**复用,会再创建一组新 task。这可能导致同一个 step 在板子上有多份同名 root。**这是已知的 edge case,本版本未修复**。
 
+### 11.10 反例黑名单:跑本 skill 不要做的事(2026-07-02)
+
+**❌ 反例 1:别让 dev 报"我做了"就信**
+- **症状**:Dev 子进程说"任务完成,代码已提交"但 `ls deliverables/` 空空
+- **一线修复**:跑完每个 step 用 `ls -la workflow/<T>/deliverables/` + `wc -l` 物理验证产物存在
+- **仍失败兜底**:Dev 大概率已超时,产物没真落盘。Leader 手动 patch 写产物,不让 Dev 再跑
+- **根因**:LLM 子进程 token 用尽时输出"汇报式结果",不是真落盘
+
+**❌ 反例 2:别忽略 dry-run 的占位符警告直接跑**
+- **症状**:dry-run 输出 `⚠ {{project_dir}} 未替换`,user 觉得"应该没事吧"直接跑
+- **一线修复**:`grep '{{' task.json` 看哪个变量没替换,加到顶层 string 字段
+- **仍失败兜底**:Worker 接到任务看到 `{{project_dir}}` 字面,会去扫描 `/path/to/your/repo` 然后报 "No such file"
+- **根因**:占位符 = task JSON 字段没填,worker 没有"猜"的义务
+
+**❌ 反例 3:别手动改 `workflow/<T>/state.json`**
+- **症状**:user 看 state.json 觉得 "step 状态不对" 直接 vim 改
+- **一线修复**:改完 `git diff` 一下,看确实是脚本 bug 而不是数据问题
+- **仍失败兜底**:状态机是 ratchet 链,手动改坏一个字段后续 step 全乱,**只支持 `rm -rf` 重来**
+- **根因**:state.json 是 swarm_drive 的真理来源,人工改 = 制造隐式状态机分裂
+
+**❌ 反例 4:别同 workspace 跑两个 drive 进程**
+- **症状**:两个 `python swarm_drive.py run` 同时对同一个 task.json 启动
+- **一线修复**:`ps aux | grep swarm_drive` 查重,kill 多余的
+- **仍失败兜底**:两个进程会同时改 `workflow/<T>/state.json`,覆盖对方写入,产生 silent corruption
+- **根因**:drive 没 file lock,跑前必须自检
+
 ---
 
 ## 十二、扩展位
