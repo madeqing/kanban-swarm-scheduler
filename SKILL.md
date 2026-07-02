@@ -344,6 +344,32 @@ hermes profile list
 
 可参考 `templates/swarm-task-json-template.json`(在 `kanban-commands-cheatsheet` skill 里)。
 
+### 5.1 task JSON 字段说明(2026-07-02 补)
+
+| 字段 | 必填 | 默认 | 含义 |
+|---|---|---|---|
+| `task_id` | ❌ | 自动生成 `T-` + 6 字符 hash | task 唯一 ID |
+| `title` | ✅ | - | task 标题 |
+| `description` | ❌ | `""` | 整体说明 |
+| `tenant` | ❌ | `"default"` | 板子上 task 的命名空间 |
+| `max_step_retries` | ❌ | `3` | 整个 step 重试上限(含 verifier) |
+| `steps[].step_id` | ✅ | - | step 唯一 ID(每 task 内) |
+| `steps[].title` | ✅ | - | step 标题(leader 6 段汇报用) |
+| `steps[].goal` | ✅ | - | step 目标 |
+| `steps[].wait_max_runtime` | ❌ | `1800`(秒 = 30 分钟) | 单 step 等待上限,**短任务**可设 `600` / `300` 触发超时回收 |
+| `steps[].wait_poll_interval` | ❌ | `30`(秒) | 状态轮询间隔 |
+| `steps[].step_estimated_minutes` | ❌ | `5` | **leader 自估**(5min 拆步原则,§1.5.2)。**可选**,纯文档用途,不影响 runtime |
+| `steps[].workers[].profile` | ✅ | - | dev profile 名 |
+| `steps[].workers[].title` | ❌ | `"worker"` | worker 标题 |
+| `steps[].workers[].body` | ❌ | `""` | worker 任务描述(**leader 不写**,§15.0 三条核心纪律) |
+| `steps[].verifier.profile` | ✅ | - | tester profile 名 |
+| `steps[].synthesizer.profile` | ✅ | - | 汇总 profile 名 |
+
+**🔴 CHECKPOINT · 派 task 前**(新增,v1.8.8):
+1. 整个 task 必走 §1.5 工作流(反问 → 5min 拆步 → tester 审)
+2. 每个 `step_estimated_minutes` ≤ `5`,否则回到 §1.5.2 重拆
+3. 派 dev 前 `tester` 必须先在方案上签字("通过")— §1.5.3
+
 ---
 
 ## 六、运行命令
