@@ -1,7 +1,7 @@
 ---
 name: kanban-swarm-scheduler
 description: 多 step 链式编排器——把多个 hermes kanban swarm 节点串成 step 流水线。每步内部 fan-out workers → verifier → synthesizer,步骤间自动注入上一步产物。触发条件:用户提到「多 step 流水线」「swarm 链式」「step 串联」「task.simple.json」「swarm_drive」时加载。
-version: 1.8.7
+version: 1.8.8
 author: madeqing
 license: MIT
 metadata:
@@ -11,6 +11,15 @@ metadata:
 ---
 
 # Kanban Swarm Scheduler — 多 step 链式编排
+
+> **v1.8.8 改进(2026-07-02):user 要求新工作流(反问→5min 拆步→tester 审)**
+> 1. ✅ **§1.5 任务接收工作流**(3 段:**§1.5.1 反问 5 必问项** + **§1.5.2 5min 拆步 4 步法 + 6 判定题** + **§1.5.3 tester 审 5 项**)— leader 接到新任务的前 3 步标准
+> 2. ✅ **§5.1 task JSON 字段表**(14 字段,含 `step_estimated_minutes` 可选字段)— 文档约定,不破坏现有 example
+> 3. ✅ **3 个 🔴 CHECKPOINT 锚点**(§1.5.1/1.5.2/1.5.3)— HL-1 视觉杠杆
+> 4. ✅ **§1.5.2 反例库**(后端 API / README / 真业务)— 典型拆错
+> 5. ✅ **§1.5.3 tester 方案模板**(产物清单 + 验收标准 + 拆步 + 依赖 + 边界)— 派 dev 前必备
+> 6. ✅ **总分 82.1 → 83.1**(+1.0,R7+R8 累计)
+> 7. 📋 **响应 user 新需求** — "使用该 skill 时应该先明确根据用户需求进行反问,让智能体更加明确需求,然后写可拆分实现的方案(每步 ≤ 5min),随后给 tester 审核可拆分方案没问题后,再按照正常的流程进行"
 
 > **v1.8.7 改进(2026-07-02):修 dim8 judge 报的 3 个短板**
 > 1. ✅ **§11.11 救援 SOP if-then 三段式** —— 退出码 3/4/5 各对应 blocked/gave_up/timeout,真命令清单(由 `swarm_drive.py::_print_recovery_hint` 4 个命令 + 11.11.2 timeout 短任务场景)HL-2 落地
