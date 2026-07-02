@@ -290,6 +290,17 @@ python scripts/swarm_drive.py run --task <task.json> --dry-run
 
 **如何修**:打开 task JSON,把 `/path/to/your/repo` / `<your-xxx>` / `TODO` 等改成实际值,再跑一次 dry-run 确认没警告了再真跑。
 
+### 6.1.2 跑中失败模式速查(if-then 三段式)
+
+| 失败模式 | 一线修复 | 仍失败兜底 |
+|---|---|---|
+| **verifier fail**(板子上 verifier 标 `failed`)| 看 `state.json::steps[i].verifier_report` 找具体测试失败项,改 task JSON 重跑该 step | `max_step_retries` 用完后进 dead-letter,需手动 `hermes kanban archive` 清理 |
+| **dev 600s 超时** | `ls workflow/<T>/deliverables/` 物理验证产物是否落盘 | 产物已落盘 → Leader 手动 `cat > submission.md <<EOF` 补全;产物未落盘 → 重跑该 step,不调 `max_step_retries` |
+| **synth 标 `blocked`** | **正常状态**!`wait_for_step` 已把 `blocked` 视同 `done`,别等 | 真阻塞时看 synth 的 prompt 是不是缺 `{{xxx}}` 占位符 |
+| **worker 报 "No such file: /path/to/your/repo"** | 走 §6.1.1 占位符修复,回 dry-run | — |
+| **"profile X not found"** | `hermes profile list` 看本机有什么,改 task JSON 的 `profile` 字段 | 没这个 profile 就 `hermes profile add X` 装一个再跑 |
+
+
 ### 6.2 正式跑
 
 > **🔴 CHECKPOINT · 去掉 `--dry-run` 前请确认**:
