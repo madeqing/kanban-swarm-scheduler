@@ -642,6 +642,25 @@ cat workflow/<T-XYZ>/state.json | python -m json.tool | grep -A5 'steps'
 [`references/leader-reporting-cadence.md`](references/leader-reporting-cadence.md) 的
 汇报规范 —— **每 60 秒一次 + 6 段模板 + 不写技术 ID**。
 
+**6 段汇报模板(2026-07-02 内联到这里,免切文件)**:
+
+| # | 段名 | 含义 | 例子 |
+|---|---|---|---|
+| 1 | **这一步是什么** | 用大白话讲 step 在做什么 | "2 个 dev 同时写 find_hermes_root() 函数" |
+| 2 | **谁在做** | profile 名,别用 task ID | "dev profile 2 人" |
+| 3 | **在做什么** | 当前进度 | "worker 2 写完测试,worker 1 还在写实现" |
+| 4 | **产出在哪** | 真实路径,别贴抽象 ID | "D:/HermesProject/hermes-config-tool/ 还没文件(LLM 在写)" |
+| 5 | **卡没卡** | 3 个 emoji 一眼看清 | "✅ 没卡 / ⏸ blocked / ❌ failed" |
+| 6 | **下一步** | leader 准备做什么 | "等 worker 1 done,verifier 启动审查" |
+
+**❌ 严禁 / ✅ 必须** 一并记到这:
+- ❌ 堆技术 ID(t_xxx / step_id / attempt N) / ✅ 用任务名 + 步骤名
+- ❌ 贴代码 diff / ✅ 说"bug 是什么 + 修在哪"
+- ❌ "我在想" 超过 30s 不动手 / ✅ 立刻给结论 + 下一步
+- ❌ 静默 5 分钟 / ✅ **每分钟必报**(user 原话)
+
+完整规范见 `references/leader-reporting-cadence.md`(`§3 严禁 vs 必须` / `§4 阻塞场景处理` / `§5 完成/失败模板`)。
+
 如果你想**派真业务样板**(开发一个工具 / 一个脚本库)真验本 skill,读 [`references/real-business-recipe.md`](references/real-business-recipe.md) — 包含本 skill 跑真业务时已知 6 个 P0 坑(v1.8.3 都已修)与 7 项"可交付"判定。
 
 ### 15.1 (v1.8.4 移除)promised-deliverables 自动 emit 铁律
