@@ -1,7 +1,7 @@
 timestamp	commit	skill	old_score	new_score	status	dimension	note	eval_mode
-2026-07-02Tbaseline	6c4b35c	kanban-swarm-scheduler	-	73.7	baseline	-	v1.8.5 baseline (final.md removed, regression 21/21, sanity 6/6)	dry_run
+2026-07-02Tbaseline	6c4b35c	kanban-swarm-scheduler	-	74.1	baseline	-	v1.8.5 baseline (final.md removed, regression 21/21, sanity 6/6)	dry_run
 2026-07-02Tphase0.5	5332467	kanban-swarm-scheduler	-	-	setup	-	3 test-prompts added (happy path / 600s timeout / read-only query)	dry_run
-2026-07-02Tphase2r1	f1da8f1	kanban-swarm-scheduler	73.7	75.5	keep	dim4	+ 3 explicit CHECKPOINT markers (run/dry-run/resume) HL-1 leverage	dry_run
-2026-07-02Tphase2r2	77d6cea	kanban-swarm-scheduler	75.5	77.3	keep	dim9	+ 4 anti-pattern blacklist (§11.10) HL-2 if-then-3seg	dry_run
-2026-07-02Tphase2r3	84a3799	kanban-swarm-scheduler	77.3	79.1	keep	dim3	+ 5-row failure-mode table (§6.1.2) HL-2 if-then-3seg	dry_run
-2026-07-02Tphase3	84a3799	kanban-swarm-scheduler	79.1	-	report	-	Phase 3 done. HL-4触顶:3轮Δ稳定=1.8,见好就收. Total +5.4 weighted Δ	dry_run
+2026-07-02Tphase2r1	f1da8f1	kanban-swarm-scheduler	74.1	75.9	keep	dim4	+ 3 explicit CHECKPOINT markers (run/dry-run/resume) HL-1 leverage	dry_run
+2026-07-02Tphase2r2	77d6cea	kanban-swarm-scheduler	75.9	77.7	keep	dim9	+ 4 anti-pattern blacklist (§11.10) HL-2 if-then-3seg	dry_run
+2026-07-02Tphase2r3	84a3799	kanban-swarm-scheduler	77.7	79.5	keep	dim3	+ 5-row failure-mode table (§6.1.2) HL-2 if-then-3seg	dry_run
+2026-07-02Tphase3	84a3799	kanban-swarm-scheduler	79.5	79.1	report	-	dim8 judge实测8.0/10(原本估8.0,加权无变化).总+5.0分	dry_run

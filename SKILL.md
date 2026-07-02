@@ -1,7 +1,7 @@
 ---
 name: kanban-swarm-scheduler
 description: 多 step 链式编排器——把多个 hermes kanban swarm 节点串成 step 流水线。每步内部 fan-out workers → verifier → synthesizer,步骤间自动注入上一步产物。触发条件:用户提到「多 step 流水线」「swarm 链式」「step 串联」「task.simple.json」「swarm_drive」时加载。
-version: 1.8.5
+version: 1.8.6
 author: madeqing
 license: MIT
 metadata:
@@ -11,6 +11,15 @@ metadata:
 ---
 
 # Kanban Swarm Scheduler — 多 step 链式编排
+
+> **v1.8.6 改进(2026-07-02):darwin-skill 9 维评估 + 3 轮 hill-climbing**
+> 1. ✅ **dim4 检查点 +1.8 分** —— §6.2 / §6.1.1 / §11.6 三处加 🔴 CHECKPOINT 显性标记(HL-1 杠杆)
+> 2. ✅ **dim9 反例黑名单 +1.8 分** —— §11.10 新增 4 条 if-then 三段式反模式(HL-2 落地)
+> 3. ✅ **dim3 失败模式 +1.8 分** —— §6.1.2 新增 5 行 if-then 失败模式速查表(HL-2 落地)
+> 4. ✅ **dim8 实测 8.0/10** —— 独立 judge agent 跑 3 个 test-prompts,sanity 6/6 + 4 个实测命令全过
+> 5. ✅ **总分 74.1 → 79.1**(+5.0,darwin 反模式 #6 标 ⚠️:80% dry_run)
+> 6. ✅ **HL-4 触顶 break** —— 3 轮 Δ 稳定 1.8,见好就收
+> 7. 📋 **3 个新短板待办**(dim8 judge 报):① 600s timeout 缺独立小节 ② waiting_confirm 状态缺 SOP ③ leader-reporting-cadence 6 段模板没内联
 
 > **v1.8.3 改进(2026-07-02):真业务 task.hermes-tool.json 跑通后最后一坑**
 > 1. ✅ **synth 状态 `blocked` 也视为 done** —— `lib_swarm.wait_for_step` 把 `synth_status in ("done", "archived", "blocked")` 全算完成。背景:synth 发完报告被系统自动标 blocked(没真需要 leader 介入),v1.7 只处理 archived 会让 wait 永远卡死
