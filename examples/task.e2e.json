@@ -1,0 +1,22 @@
+{
+  "task_id": "T-e2e",
+  "title": "E2E 验证:完整成功路径",
+  "description": "手动模拟一个完整成功的 task: 启动后立即 complete 所有 task,验证 state.json + 退出码。",
+  "tenant": "e2e",
+  "max_step_retries": 1,
+  "steps": [
+    {
+      "step_id": "S1-mini",
+      "title": "Step 1: 最小成功路径",
+      "goal": "验证 state.json 完整生成、退出码为 0。",
+      "wait_max_runtime": 120,
+      "wait_poll_interval": 3,
+      "workers": [
+        {"profile": "dev", "title": "Mini worker A"},
+        {"profile": "dev", "title": "Mini worker B"}
+      ],
+      "verifier": {"profile": "dev", "title": "Mini verifier"},
+      "synthesizer": {"profile": "default", "title": "Mini synth"}
+    }
+  ]
+}

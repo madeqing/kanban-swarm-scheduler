@@ -1,0 +1,42 @@
+{
+  "task_id": "T-review",
+  "title": "代码审查:让多个 worker 并行看同一份代码",
+  "description": "单 step 场景:3 个 worker 同时审查同一份代码,verifier 整合输出。适合「就想看 fan-out 效果」的快速验证。",
+  "tenant": "demo-review",
+  "target_dir": "C:\\Users\\ASUS\\AppData\\Local\\hermes\\skills\\devops\\kanban-swarm-scheduler",
+  "max_step_retries": 1,
+  "steps": [
+    {
+      "step_id": "S1-tri-review",
+      "title": "三视角审查同一份代码",
+      "goal": "对 {{target_dir}} 下的 scripts/ 做三角度审查,产出一个 markdown 报告(写到 synth 的 comment)。",
+      "wait_max_runtime": 180,
+      "wait_poll_interval": 20,
+      "workers": [
+        {
+          "profile": "dev",
+          "title": "安全视角审查",
+          "body": "扫描 {{target_dir}}/scripts/:\n- 任何 subprocess.run 有没有 shell=True\n- 任何路径拼接有没有用 os.path.join 而不是字符串加\n- 任何文件写入有没有 atomic(tempfile + rename)模式\n\n写到这条 task 的 comment,格式:每条 issue 含 file:line + severity + 建议"
+        },
+        {
+          "profile": "dev",
+          "title": "可维护性视角审查",
+          "body": "扫描 {{target_dir}}/scripts/:\n- 函数有没有 docstring\n- magic number 有没有命名常量\n- 复杂 if/else 有没有拆成小函数\n\n写到 comment"
+        },
+        {
+          "profile": "dev",
+          "title": "健壮性视角审查",
+          "body": "扫描 {{target_dir}}/scripts/:\n- try/except 有没有 except: 这种裸捕获\n- 第三方调用有没有 timeout 参数\n- 用户输入有没有长度/类型校验\n\n写到 comment"
+        }
+      ],
+      "verifier": {
+        "profile": "tester",
+        "title": "检查 3 个 worker 的 issue 列表是否互不重复"
+      },
+      "synthesizer": {
+        "profile": "default",
+        "title": "把 3 个 perspective 的 issue 合并去重,输出 markdown 报告"
+      }
+    }
+  ]
+}

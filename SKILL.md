@@ -1,0 +1,507 @@
+---
+name: kanban-swarm-scheduler
+description: 多 step 链式编排器——把多个 hermes kanban swarm 节点串成 step 流水线。每步内部 fan-out workers → verifier → synthesizer,步骤间自动注入上一步产物。触发条件:用户提到「多 step 流水线」「swarm 链式」「step 串联」「task.simple.json」「swarm_drive」时加载。
+version: 1.8.5
+author: madeqing
+license: MIT
+metadata:
+  hermes:
+    tags: [kanban, swarm, multi-step, orchestration, pipeline, leader-discipline]
+    related_skills: [kanban-orchestration, kanban-orchestrator, kanban-worker, kanban-commands-cheatsheet, multi-agent-scheduler]
+---
+
+# Kanban Swarm Scheduler — 多 step 链式编排
+
+> **v1.8.3 改进(2026-07-02):真业务 task.hermes-tool.json 跑通后最后一坑**
+> 1. ✅ **synth 状态 `blocked` 也视为 done** —— `lib_swarm.wait_for_step` 把 `synth_status in ("done", "archived", "blocked")` 全算完成。背景:synth 发完报告被系统自动标 blocked(没真需要 leader 介入),v1.7 只处理 archived 会让 wait 永远卡死
+> 2. ✅ **T12 回归测试锁住 v1.8.3 fix**
+
+> **v1.8.2 改进(2026-07-02):JSON 解析容错**
+> 1. ✅ **streaming wait stdout 含 progress 行 + JSON,不能直接 json.loads** —— `_stream_wait` 返回的 stdout 现在是混合输出(line-buffered + 末尾 JSON)。drive 在解析 synth 报告时改成"从后往前找第一个以 `{` 开头的行"
+> 2. ✅ **解决 `JSONDecodeError: Expecting value: line 1 column 2 (char 1)`** —— v1.6 streaming + v1.7 archived-done 之后的隐藏 bug,真跑 S2 死锁时报出来的
+
+> **v1.8.1 改进(2026-07-02):Windows GBK 解码异常**
+> 1. ✅ **所有 `subprocess.Popen` / `subprocess.run` 加 `encoding="utf-8" errors="replace"`** —— Windows 默认 GBK codec 撞 ANSI 进度行 / emoji 时会报 `_readerthread UnicodeDecodeError`,堆栈写满 log 但不影响主流程。修完 log 干净了
+> 2. 🔧 **更彻底方案:用 `windows-subprocess-encoding` skill 的 `scripts/safe_popen.py` 一行 monkey-patch**(v1.8.1 没采用是因为只 4 处 call site,直接 patch 比加跨 skill 依赖简单)。如果未来 skill 代码量增加,优先切到 `import safe_popen` 全局方案
+
+> **v1.8.4 改进(2026-07-02):删除 final.md 输出步骤**
+> 1. ✅ **删除 swarm_orchestrate.py**(整体是 final.md 拼装工具)—— user 明确反馈 final.md 这一步骤没意义
+> 2. ✅ **删除 examples/_e2e_helper.sh**(用 swarm_orchestrate run)
+> 3. ✅ **删除 references/leader-discipline-final-deliverable.md**(整个文件就是讲 final.md 这个事)
+> 4. ✅ **drive run 不再自动调 finalize**(从 v1.8.4 早期 finalize inline 函数 _run_finalize_inline / _fill_final_metadata 移除)
+> 5. ✅ **新增 references/leader-reporting-cadence.md** —— 真业务跑时 user 明确要求"每分钟汇报 + 别用技术 ID + 说大白话",这之前只在 memory 没落 skill,这次补完
+> 6. ✅ **T13 回归测试锁住 leader-reporting-cadence 规范**
+
+> **v1.8 改进(2026-07-02):真业务场景发现的 3 个 P0 bug + 修**
+> 1. ✅ **attempts 不再重叠跑**(真业务 task.hermes-tool.json 发现)— 重试时 archive 上一批板子 task,避免 token ×3 浪费
+> 2. ✅ **dev worker 产物自动 sync 到用户目标目录** — 之前 dev 写到 hermes workspace,leader 必须手动 cp;现在 `_sync_step_artifacts_to_project_dir` 在 drive run 末尾自动同步 .py / .md / .yaml 等到 `_LEADER_CONFIG.project_dir`
+> 3. ✅ **T10/T11 回归测试锁住 v1.8 fix**
+
+> **v1.7 改进(2026-07-02):**
+> 1. ✅ **wait_for_step 不再卡死** — hermes 系统会 auto-archive done tasks,v1.7 在 lib_swarm.py `wait_for_step` 把 `archived` 视同 `done`,否则 wait 会永远卡住(2026-07-02 真跑 task.hermes-tool S1 verifier 见证)
+
+> **v1.6 改进(2026-07-02):streaming 进度反馈**
+> 1. ✅ **drive run 期间实时显示 worker/verifier/synth 状态变化** —— 用 Popen 替换阻塞 capture,user 在前台跑时不再静默 5-15 分钟
+
+> **v1.5 改进(2026-07-02):占位符真替换 + 嵌套变量识别**
+> 1. ✅ **`{{key}}` 现在真替换** —— v1.3 只警告不解决,v1.5 worker body / goal / title 里 `{{project_dir}}` 这种占位符会被 task JSON 顶层任意位置的 string 字段替换(支持嵌套 dict 如 `_LEADER_CONFIG.project_dir`)
+> 2. ✅ **占位符 false-positive 消除** —— 之前"嵌套 dict 里的变量名"(如 `_LEADER_CONFIG.project_dir`)会被误报警;v1.5 改成从*整个 task JSON 任意位置*收集可用变量名
+> 3. ✅ **占位模板值检测保持"只查顶层"** —— 不递归嵌套 dict,避免 `api.example.com` 这种合法 URL 被 `example` 触发误报
+> 4. ✅ **回归测试 T1f 加 v1.5 leader-discipline** —— 直接覆盖嵌套 dict 变量场景,真业务用例防回归
+> 5. ✅ **真业务用例:templates/task.hermes-tool.json** —— 真实业务 task JSON (3 step 工具开发),dry-run 干净 + 真启动 dev profile swarm 通(板子能创建 task)
+
+> **v1.4 改进(2026-07-02):回归保证 + 交付体验**
+> 1. ✅ **`scripts/regression_check.py`** —— 17 项全量回归测试,11 秒跑完。**任何 v1.0 → v1.3 已修过的返工问题如果再次出现,这脚本立刻 FAIL**。T9 加了"跨 workspace 隔离"(防"用户新 workspace 跑不通"返工)
+> 2. ✅ **README.md(5 分钟上手指南)** —— 不再让用户读 436 行 SKILL.md,Quickstart + 6 个 example 表 + 5 个常见错处理,1 屏内看完
+> 3. ✅ **2 个新 example** —— `task.review.json` (3-视角并行审查,演示 fan-out) + `task.fix.json` (单 step 修复,演示 1-步场景)
+> 4. ✅ **task.valid.json 字段修正** —— README 说"30s 超时"实际是 60s,已统一为 30
+
+> **v1.3 改进(2026-07-02):鲁棒性 + 占位符保护**
+> 1. ✅ **dry-run 占位符警告** —— `{{xxx}}` 这种未替换的占位符会在 dry-run 阶段报警,避免 worker 接到任务看到字面 `{{target_dir}}` 懵
+> 2. ✅ **占位模板值检测** —— 顶层字段值是 `/path/to/your/repo` / `your-xxx` / `TODO` 等占位文字时,dry-run 会报警(避免 worker 真去扫字面 `/path/to/your/repo`)
+> 3. ✅ **SIGINT 安全退出** —— `Ctrl+C` 中断时,状态自动保存到 `state.json`,下次 `run` 续跑
+> 4. ✅ **板子状态 sync** —— 上次进程被 SIGKILL 杀掉导致本地 state 卡 `running` 时,下次启动会同步检查板子上所有 worker + verifier + synth 的真实状态(全员 done 才标 done)
+> 5. ✅ **Last update 真实时间戳** —— `status` 输出不再是 `?`,每次 step attempt 递增时记录
+
+> **v1.2 改进(2026-07-02)**:
+> 1. ✅ **`list` / `status` 输出 pretty 表格 + emoji 状态图标**(原版是裸 JSON dump / 看不出本地 vs 板子)
+> 2. ✅ **`list` 现在看得到板子上的 root**(原版只能看本地 workflow/tasks,板子上的看不到)
+> 3. ✅ **`status` 自动 fallback 到 hermes kanban show**(本地没 state.json 也能查)
+> 4. ✅ **`status` 命令行参数修好** —— 原版 SKILL.md 写的 `--task-id` 是错的,实际是位置参数
+> 5. ✅ **`sanity_check` 升级到 6 步检查**(新增 `list / status 命令` 自检)
+
+> **v1.1 重大修复(2026-07-02)**:
+> 1. ✅ **跨平台** — Windows/macOS/Linux 都能跑(原版硬编码 `python3` 在 Windows 会爆)
+> 2. ✅ **profile 预检** — `dry-run` 阶段会告诉你 task JSON 里有没有引用不存在的 profile(原版会让 worker 静默卡死)
+> 3. ✅ **真 `--dry-run`** — `swarm_drive.py run --dry-run` 现在会展开完整计划 + 预检 profile(原版 SKILL.md 提了但代码没实现)
+> 4. ✅ **30s sanity check** — 新增 `scripts/sanity_check.py`,5 步验证本机能跑通
+> 5. ✅ **进度反馈可读** — `wait_for_step` 现在每 30s 打 `[step_id] MM:SS / MM:SS | workers: ... | verifier=... | synth=...`
+> 6. ✅ **修了 2 个隐藏 bug** — `lib_swarm.py` 缺 `import re` 和 `now_iso` 定义(真跑会 NameError)
+> 7. ✅ **examples 改用本机真实 profile** — `task.simple.json` 现在引用 `dev`/`tester`/`default`,不再引用不存在的 `dev-security`/`tester-security`/`dev-frontend`
+
+## 一、本 skill 的定位
+
+`hermes kanban swarm`(官方命令)是**单层** fan-out:workers → verifier → synthesizer。
+
+`kanban-swarm-scheduler` 是**单层 swarm 的多层链式封装**:
+- 1 个 task = N 个 step
+- 每个 step 内部是单层 swarm(workers → verifier → synthesizer)
+- step N 的 goal 自动注入 step N-1 的 synthesizer 产物
+- 支持状态持久化(中断可恢复)
+- 支持整 step 重试
+
+**何时用本 skill**:
+- 任务天然有 N 个有序 step(step 间有数据依赖)
+- 每个 step 内部又想 fan-out(多个并行 worker)
+- 想"丢个 JSON 进去就跑完全程",不要每步手动派
+
+**何时不用**:
+- 单层就够 → 直接用官方 `hermes kanban swarm`
+- 步骤极少(≤ 2)且无并行 → 直接用 `hermes kanban create` + `link`
+- 完全没有数据依赖的独立任务 → 用 `decompose` 自动拆
+
+---
+
+## 二、5 分钟上手(任何 hermes 拿到这套 skill 应该这样做)
+
+```bash
+cd <skill 根>
+
+# 第 1 步:30 秒内验证本机能跑(6 步检查)
+python scripts/sanity_check.py
+
+# 第 2 步:跑全量回归,任何 v1.0 → v1.3 已修过的返工问题会立刻 FAIL
+python scripts/regression_check.py        # 15 项检查,约 9 秒
+
+# 第 3 步:跑你想跑的 task 的 dry-run
+python scripts/swarm_drive.py run --task <你的 task.json> --dry-run
+
+# 第 4 步:dry-run 没警告了,真跑
+python scripts/swarm_drive.py run --task <你的 task.json>
+
+# 第 5 步:看状态
+python scripts/swarm_drive.py list
+python scripts/swarm_drive.py status <task_id>
+```
+
+**回归测试是 v1.4 的关键产出** —— 它锁住了所有"v1.0 → v1.3 已修过的 bug"。改完代码**先跑它**再宣告完成。
+
+```bash
+# 0. 切到 skill 根目录(脚本里的相对路径依赖;或者用绝对路径跳过这一步)
+cd "<skill 根目录>"      # Linux/Mac
+# 或者:
+cd "C:\Users\ASUS\AppData\Local\hermes\skills\devops\kanban-swarm-scheduler"   # Windows
+
+# 1. 先跑 sanity check(30 秒内验证本机能跑)
+python scripts/sanity_check.py
+
+# 2. 看 dry-run 计划(不会创建任何任务)
+python scripts/swarm_drive.py run --task examples/task.simple.json --dry-run
+
+# 3. 真跑(会用现成的 dev/tester/default profile,跑个最小例子)
+python scripts/swarm_drive.py run --task examples/task.simple.json
+```
+
+如果第 1 步 5 项都 ✅,说明在本机可跑。第 2 步的 `--dry-run` 会告诉你**这个 task 会创建多少 kanban 任务、用哪些 profile、谁不存在**。
+
+---
+
+## 三、目录结构
+
+```
+kanban-swarm-scheduler/
+├── SKILL.md                      # 本文件
+├── examples/
+│   ├── task.simple.json          # 最小 2 step 流水线(用 dev/tester/default profile)
+│   ├── task.valid.json           # 30s 超时验证
+│   ├── task.login.json
+│   ├── task.e2e.json
+│   └── _e2e_helper.sh
+├── scripts/
+│   ├── lib_swarm.py              # 共享库:hermes CLI 封装 + 状态机 + 默认 prompt 契约
+│   ├── swarm_step.py             # 单 step 包装器(start / wait / extract)
+│   ├── swarm_drive.py            # 步骤驱动器(串行执行所有 step,支持 --dry-run)
+│   ├── sanity_check.py           # 30 秒内验证本机能跑通(5 步检查)
+│   └── regression_check.py       # 12 项全量回归测试
+├── references/                   # (留作扩展)
+└── workflow/                     # 运行时 workspace
+```
+
+---
+
+## 四、profile 名:必须先用 `hermes profile list` 看本机有什么
+
+> 🔴 **不存在的 profile → 任务会静默卡在 ready**(见 `kanban-orchestrator` skill "Profiles are user-configured" 节)。**永远不要在 task JSON 里瞎编 profile 名**。
+
+`examples/task.simple.json` 现在引用的是**通用 profile 名**:`dev` / `tester` / `default`。但你的本机 profile 名可能不一样。**第一步永远是**:
+
+```bash
+hermes profile list
+```
+
+如果你想用自己的 specialist 团队(如 `dev-security` / `frontend-dev`),需要先 `hermes profile create <name>` 创建,或者编辑 `task.simple.json` 把 profile 字段改成你已有的。
+
+**`swarm_drive.py run --dry-run` 会自动做 profile 预检**,引用了不存在的 profile 会清晰报错,而不是让你等 30 分钟才发现全卡在 ready。
+
+---
+
+## 五、task JSON 模板
+
+```json
+{
+  "task_id": "T-myproj",
+  "title": "我的多 step 任务",
+  "description": "整体说明",
+  "tenant": "myproj",
+  "max_step_retries": 2,
+  "steps": [
+    {
+      "step_id": "S1-impl",
+      "title": "Step 1: 实现",
+      "goal": "实现 X 模块",
+      "wait_max_runtime": 1200,
+      "workers": [
+        {"profile": "dev", "title": "worker A", "body": "..."},
+        {"profile": "dev", "title": "worker B", "body": "..."}
+      ],
+      "verifier":    {"profile": "tester", "title": "验收"},
+      "synthesizer": {"profile": "default", "title": "汇总"}
+    },
+    {
+      "step_id": "S2-fix",
+      "title": "Step 2: 修复",
+      "goal": "修复 Step 1 反馈的问题\n\n## 上一步交付物\n(运行时由 swarm_drive 自动注入)",
+      "wait_max_runtime": 1200,
+      "workers": [...],
+      "verifier":   {...},
+      "synthesizer": {...}
+    }
+  ]
+}
+```
+
+可参考 `templates/swarm-task-json-template.json`(在 `kanban-commands-cheatsheet` skill 里)。
+
+---
+
+## 六、运行命令
+
+### 6.1 dry-run(强烈建议第一次先跑这个)
+
+```bash
+python scripts/swarm_drive.py run --task <task.json> --dry-run
+```
+
+会打印:
+- task JSON 路径、workspace 根、tenant
+- 每个 step 的 worker/profile/verifier/synthesizer(以及 worker body 预览 80 字符)
+- 将涉及的 profile 列表
+- profile 预检结果(缺哪个 → 给出 2 个修法)
+- **未替换的占位符警告** (`{{xxx}}` 或顶层字段值是 `/path/to/your/repo` / `TODO` 等占位文字)(v1.3 新增)
+
+#### 6.1.1 占位符警告详解(v1.3 新增)
+
+复制 `examples/task.simple.json` 改一改第一次跑,**最容易栽的坑**就是忘了改 `target_dir`,worker 接到任务真的去扫描字面 `/path/to/your/repo`。dry-run 现在会自动检测两类问题:
+
+**类型 1:未替换的 `{{xxx}}` 占位符**
+
+```json
+{
+  "target_dir": "/path/to/your/repo",   // ← 没问题(提供替换值)
+  "steps": [{
+    "goal": "扫描 {{target_dir}} 下的问题"   // ← 正常引用
+  }]
+}
+```
+上面这个是合法的(顶层有 `target_dir`,goal 引用了)。dry-run 不会报警。
+
+```json
+{
+  "steps": [{
+    "goal": "扫描 {{target_dir}} 下的问题"   // ← 但顶层忘加 target_dir
+  }]
+}
+```
+这种会报警:
+```
+[dry-run] ⚠️  发现 1 个未替换的占位符:['target_dir']
+```
+
+**类型 2:占位模板字面值**(顶层字段值含 `your` / `xxx` / `TODO` / `CHANGEME` / `/path/to/` 等)
+
+```json
+{
+  "target_dir": "/path/to/your/repo"   // ← 故意留的占位文字,你没改
+}
+```
+会报警:
+```
+[dry-run] ⚠️  顶层字段值看起来是占位模板,没改成实际值:["target_dir = '/path/to/your/repo'"]
+[dry-run]    worker 会按字面内容去执行(扫描字面 '/path/to/your/repo' 等)
+[dry-run]    修法:打开 task JSON,把模板值改成实际路径/字符串
+```
+
+**如何修**:打开 task JSON,把 `/path/to/your/repo` / `<your-xxx>` / `TODO` 等改成实际值,再跑一次 dry-run 确认没警告了再真跑。
+
+### 6.2 正式跑
+
+```bash
+# 从任意目录跑(用绝对路径)
+python "C:\Users\ASUS\AppData\Local\hermes\skills\devops\kanban-swarm-scheduler\scripts\swarm_drive.py" \
+    run --task "C:\path\to\task.json"
+
+# 或 cd 到 skill 根后用相对路径
+cd "<skill 根>" && python scripts/swarm_drive.py run --task examples/task.simple.json
+```
+
+**中断恢复(v1.3)**:本 skill 已注册 SIGINT 处理器 —— `Ctrl+C` 时会保存当前 state 到 `state.json` 并退出(退出码 130)。下次再跑同一条命令,从断点续跑(已完成 step 跳过)。
+
+**板子状态 sync(v1.3 新增)**:如果上次进程是被 SIGKILL / `taskkill` / 终端断电 等无法捕获的信号杀掉(没保存 state),重新跑会进入**保守 sync 流程**:
+
+- 对本地 state 中 *还没标 done* 的每个 step,挨个查板子上 workers / verifier / synth 各自的 status
+- **所有 ID 都 done** → 本地也标 done(避免重跑)
+- **有 blocked / failed** → 本地标 blocked,退出码 4
+- **还有 running / todo** → 不主动 sync,让 drive 正常重跑,并打印每步真实状态:
+
+```
+[drive] ⏳ step S1-scan 板子上尚未全部完成 (statuses={'t_xxx': 'running', 't_yyy': 'todo'}),本次将继续尝试
+```
+
+这个设计是故意的:**不会**因为"板子上 root task 显示 done"就盲目把整个 step 标 done —— 因为可能 synth 还没跑(真 e2e 遇到过这种状态)。
+
+### 6.3 状态查询(v1.1 改进:pretty 表格 + fallback 查板子)
+
+```bash
+# 列所有 task(本地 workflow + 板子上由本 skill 创建的 root)
+python scripts/swarm_drive.py list
+
+# 看单个 task(本地 state.json,失败时 fallback 到 hermes kanban show)
+python scripts/swarm_drive.py status <task_id>
+```
+
+**list 输出示例**:
+```
+(另有 36 个 worker/verifier/synth 子任务未显示,用 `hermes kanban show <root_id>` 看)
+TASK ID                  SOURCE   STATUS         STEPS  TITLE
+──────────────────────────────────────────────────────────────────────────────────────────
+T-final-test             local    🔄 running      1      最小可用样例:代码审查 + 修复
+t_c1cbf4ed               board    ✅ done         None   Swarm: [S1-audit] Step 1: 代码审查
+...
+
+共 10 个 task(1 本地 / 9 板子)
+```
+
+**status 输出示例**(本地优先,板子 fallback):
+```
+Task ID    : T-final-test
+Title      : 最小可用样例:代码审查 + 修复
+Status     : in_progress
+Started    : 2026-07-02T03:24:33+00:00
+
+Steps (1):
+──────────────────────────────────────────────────────────────────────
+STEP ID          STATUS         ATTEMPTS   ROOT               SYNTHESIZER
+──────────────────────────────────────────────────────────────────────
+S1-audit         🔄 running      1          t_c1cbf4ed         t_6d71b7f1
+```
+
+### 6.4 (v1.8.4 移除)原来的一键编排 + final.md
+
+**v1.8.4 起已移除此功能**。user 反馈 final.md 这一步骤没意义,
+原 `swarm_orchestrate.py` 文件已删除,只保留 `swarm_drive` 跑流水线本身。
+需要交付物时,leader 自己 `tail /tmp/swarm.log` + 看板子状态即可。
+
+---
+
+## 七、跨平台运行
+
+| 平台 | Python 命令 | 路径分隔 | shell |
+|---|---|---|---|
+| Linux / macOS | `python3` 或 `python`(脚本自动用 `sys.executable`) | `/` | bash / zsh |
+| Windows | `python`(注意:**没有 python3**)| `\` 或 `/` | PowerShell / cmd / git-bash |
+
+**坑**:
+- **Windows 没有 `python3` 命令**(v1.0 硬编码了 → v1.1 已改为 `sys.executable` 兼容)
+- Windows 上用 git-bash 时,`python` 解析路径用反斜杠;脚本内部都用 `pathlib.Path`,没问题
+- 含空格路径必须加引号(`C:\Program Files\...`)
+
+---
+
+## 八、进度反馈示例(改进后)
+
+每 30 秒打一行,例如:
+
+```
+[S1-audit] 02:13 / 20:00  |  root=abc123  |  workers: w_dev1=done  w_dev2=running  |  verifier=ready  |  synth=todo
+```
+
+- 时间格式 `MM:SS / MM:SS`(已耗时 / 超时上限)
+- workers 状态可读(worker id 后 4 位)
+- 三种角色分别报状态
+
+`swarm_step.py wait` 自定义进度回调会打更详细的 `[swarm_step] <step_id> 00120s | w_xxxx=running | v=ready | s=todo`。
+
+---
+
+## 九、退出码
+
+| 退出码 | 含义 | Leader 怎么办 |
+|---|---|---|
+| 0 | 全部成功 | 通知用户验收 |
+| 2 | 配置错误(task JSON 字段错) | 修 task JSON,重跑 |
+| 3 | blocked(某步等用户决策) | 看 state.json 哪个 step block,联系用户 |
+| 4 | gave_up(连续崩溃超限) | 看 task_ops 上限,可能要修 profile 或调 max_step_retries |
+| 5 | 超时 | 调大 wait_max_runtime 或拆小 step |
+
+---
+
+## 十、底层依赖
+
+- **每个 step 内部**仍走官方 `hermes kanban swarm` 命令(在 `lib_swarm.create_swarm`)
+- **状态**写本地 `workflow/<TASK_ID>/state.json`,**不**写 kanban.db
+- **产物提取**靠 `hermes kanban show <synthesizer_id>` 读 metadata 字段
+- **仅依赖 Python 标准库 + hermes CLI**(无 pip install)
+
+---
+
+## 十一、坑与陷阱
+
+### 11.1 不存在的 profile → 静默卡死(已加预检)
+
+旧版:用户写 `dev-security` 但本机没这个 profile → swarm 创建后永远 ready,没人 spawn,user 等 30 分钟才发现。
+**v1.1 修复**:`--dry-run` 会预检 `hermes profile list`,缺哪个立刻报。
+
+### 11.2 跨平台 python3 问题(已修)
+
+旧版硬编码 `python3` → Windows 直接 `No such file or directory`。
+**v1.1 修复**:用 `sys.executable` 自动适配。
+
+### 11.3 lib_swarm 缺 import re(已修)
+
+旧版 `get_root_blackboard` 用了 `re.search` 但没 import → 提取 handoff 时 NameError。
+**v1.1 修复**:补 `import re`。
+
+### 11.4 lib_swarm 缺 now_iso(已修)
+
+旧版 `wait_for_step` 调 `now_iso()` 但只在 `swarm_drive.py` 定义 → 从 `swarm_step.py` 直接调 wait_for_step 会 NameError。
+**v1.1 修复**:把 `now_iso` 搬到 `lib_swarm.py`。
+
+### 11.5 必须 cd 到 skill 根目录跑(部分缓解)
+
+旧版 SKILL.md 说"必须 cd",但没给绝对路径方案。
+**v1.1 缓解**:脚本支持绝对路径(用 `Path(__file__).parent` 找 scripts/),所以从任意目录跑都行。但**示例 task JSON 还是相对 examples/**,建议 cd 一下。
+
+### 11.6 中断恢复
+
+state.json 在 `workflow/<TASK>/` 下。Ctrl+C 后再次 `swarm_drive.py run --task ...` 会从断点续跑(已完成 step 跳过)。
+
+### 11.7 max_step_retries 包含 verifier 失败
+
+整 step 重试是连 verifier + synthesizer 一起重启,不只是 worker 重跑。
+
+### 11.8 examples 里看到的 30s 验证用法
+
+`examples/task.valid.json` 是端到端连通性测试,故意设 `wait_max_runtime: 30` 触发超时回收。跑完记得 `hermes kanban archive` 清理对应卡。
+
+### 11.9 swarm 创建去重(待修)
+
+如果 swarm_step 重试时,swarm 已经创建过但因为 wait 超时而失败,swarm_step **不会**复用,会再创建一组新 task。这可能导致同一个 step 在板子上有多份同名 root。**这是已知的 edge case,本版本未修复**。
+
+---
+
+## 十二、扩展位
+
+- `references/` 当前空,可放:
+  - "如何把 multi-agent-scheduler SQLite 数据迁过来"
+  - "如何对接 Telegram 通知"
+  - "自定义 verifier prompt 模板"
+- `workflow/` 是运行时目录,持久化 state.json
+
+---
+
+## 十三、相关 skill
+
+- `kanban-orchestrator` — orchestrator profile 拆步策略
+- `kanban-worker` — worker 生命周期
+- `kanban-commands-cheatsheet` — 36 个 kanban CLI 子命令速查 + 可复用模板(`templates/swarm-task-json-template.json`)
+- `multi-agent-scheduler` — SQLite 版的"Leader 派 Dev/Tester"流程(本 skill 的同类替代方案)
+- `hermes-subagent-isolation` — `hermes -p <profile>` 子进程机制
+
+## 十四、参考
+
+- 官方 `hermes kanban swarm` 文档:`~/.hermes/hermes-agent/website/docs/user-guide/features/kanban.md`
+- 多层 fan-out 替代方案:`kanban-commands-cheatsheet` skill §3.3 / §12
+
+## 十五、Leader 视角使用本 skill 的纪律
+
+如果你用本 skill **派 dev / tester 真写代码、真验收**(而不是自己写),先读 [`references/leader-discipline.md`](references/leader-discipline.md)。
+
+**核心三条**(违反任意一条就是 leader 滑到 dev 视角):
+
+1. **不写 `worker.body`** —— body 留给 dev profile 接到 task 后自己展开。leader 只写 `worker.profile` + `worker.title`。
+2. **不写业务代码**(D:\\...\\hermes-config-tool 这种项目目录下的代码),那是 dev 的活。
+3. **leader 只修 skill 自身代码**(`scripts/*.py`)—— **不修业务代码**(D:\\HermesProject\\... 下的代码),那是 dev 的活。
+
+完整责任矩阵 + leader/discipline task JSON 正反示例见 `references/leader-discipline.md`。
+
+如果你用本 skill 跑**长任务**(≥2 step 或 wait_max_runtime ≥ 300s),leader 必须遵守
+[`references/leader-reporting-cadence.md`](references/leader-reporting-cadence.md) 的
+汇报规范 —— **每 60 秒一次 + 6 段模板 + 不写技术 ID**。
+
+如果你想**派真业务样板**(开发一个工具 / 一个脚本库)真验本 skill,读 [`references/real-business-recipe.md`](references/real-business-recipe.md) — 包含本 skill 跑真业务时已知 6 个 P0 坑(v1.8.3 都已修)与 7 项"可交付"判定。
+
+### 15.1 (v1.8.4 移除)promised-deliverables 自动 emit 铁律
+
+**v1.8.4 起已移除**。原铁律是"SKILL.md 描述的每个一等交付物,代码路径必须自动产生它",但
+final.md 这个一等交付物整体被 user 删了(无意义),铁律失去了最大反例场景。
+如未来真要加一等交付物,leader 自评"用户能否不调任何额外命令拿到产物"即可,不写进 SKILL.md 铁律。
+
+### 15.2 Skill 名字冲突陷阱:`.bak` 目录会被当作候选 skill
+
+**症状**:`skill_view(name='kanban-swarm-scheduler')` 报错 `Ambiguous skill name 'kanmes-swarm-scheduler': 2 skills match`,列出 `.bak.20260702-110817/SKILL.md` 和主 `SKILL.md`。
+
+**真因**:本 skill 升级历史留了 `.bak.<timestamp>/` 备份目录在 skill 根下。Hermes skill 发现会扫所有子目录的 `SKILL.md`,**任何 `.bak*` / `.old*` / `_archive*` 目录都会被扫到,造成冲突**。
+
+**修法**:升级后立即把 `.bak.<timestamp>/` 移出 skill 根(或改名前缀让发现器跳过)。**不要**留在原地 —— 它不会自动清理,会持续污染 skill 名字解析。
+
+**预防**:以后做 skill 升级的快照,**用 `cp -r <skill> <skill>.bak.<ts>` 这种 sibling 而不是 `<skill>/.bak.<ts>/` 这种 child**。前者是 sibling 文件,后者是子目录,前者不会被扫到。

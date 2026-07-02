@@ -1,0 +1,91 @@
+{
+  "task_id": "T-hermes-tool",
+  "title": "hermes-config-tool:可视化编辑 hermes 配置",
+  "description": "用 Python 标准库 Tkinter 写一个桌面工具,自动找 hermes 安装路径,提供 3 tab 编辑 3 个 yaml。dev profile 实现,tester profile 验收。",
+  "tenant": "hermes-tool",
+  "created_by": "dev-leader",
+
+  "_LEADER_CONFIG": {
+    "project_dir": "D:/HermesProject/hermes-config-tool",
+    "expected_hermes_root": "C:/Users/ASUS/AppData/Local/hermes",
+    "expected_config_files": [
+      "config.yaml",
+      "profiles/dev/config.yaml",
+      "profiles/tester/config.yaml"
+    ],
+    "tech_stack_must_have": ["Python 3.11+ 标准库", "tkinter + ttk", "ruamel.yaml 或 PyYAML"],
+    "no_third_party_gui": true
+  },
+
+  "max_step_retries": 2,
+
+  "steps": [
+    {
+      "step_id": "S1-discover",
+      "title": "Step 1: 自动探测 hermes 安装位置",
+      "goal": "写 hermes_finder.py,提供 find_hermes_root() 函数能可靠找到 hermes 配置目录。",
+
+      "DONE_CRITERIA": {
+        "files": ["{{project_dir}}/hermes_finder.py", "{{project_dir}}/tests/test_finder.py"],
+        "test_required": true,
+        "test_what": "在本机真实环境跑测试,断言能返回 C:/Users/ASUS/AppData/Local/hermes 这个具体路径",
+        "headless_ok": true
+      },
+
+      "wait_max_runtime": 1800,
+      "wait_poll_interval": 30,
+
+      "workers": [
+        { "profile": "dev", "title": "实现 find_hermes_root()" },
+        { "profile": "dev", "title": "写并通过单元测试" }
+      ],
+      "verifier": { "profile": "tester", "title": "验收 finder 在本机真实工作" },
+      "synthesizer": { "profile": "default", "title": "S1 报告" }
+    },
+
+    {
+      "step_id": "S2-ui",
+      "title": "Step 2: Tkinter 可视化界面",
+      "goal": "在 {{project_dir}} 下创建 hermes_config_tool.py,实现 3 个 notebook tab 编辑 3 个 yaml,Save 时备份 + atomic write。",
+
+      "DONE_CRITERIA": {
+        "files": ["{{project_dir}}/hermes_config_tool.py"],
+        "start_command": "python hermes_config_tool.py",
+        "no_3rd_party_gui": true,
+        "save_behavior": "原文件先备份成 .bak.<timestamp>,再 atomic write"
+      },
+
+      "wait_max_runtime": 1800,
+      "wait_poll_interval": 30,
+
+      "workers": [
+        { "profile": "dev", "title": "主窗口 + 3 tab + Treeview" },
+        { "profile": "dev", "title": "Save + 备份 + atomic write" }
+      ],
+      "verifier": { "profile": "tester", "title": "验收工具能 import + class 完整 + 保存逻辑安全" },
+      "synthesizer": { "profile": "default", "title": "S2 报告" }
+    },
+
+    {
+      "step_id": "S3-docs-and-check",
+      "title": "Step 3: README + hermes doctor 集成校验",
+      "goal": "写 README.md。工具加 --check 自检模式跑 hermes doctor,失败 exit 非零。",
+
+      "DONE_CRITERIA": {
+        "files": ["{{project_dir}}/README.md"],
+        "check_command": "python hermes_config_tool.py --check,exit code 取决于 hermes doctor",
+        "readme_has": ["Quickstart", "已知限制", "FAQ"]
+      },
+
+      "wait_max_runtime": 1800,
+      "wait_poll_interval": 30,
+
+      "workers": [
+        { "profile": "dev", "title": "--check 模式集成 hermes doctor" },
+        { "profile": "dev", "title": "README.md" }
+      ],
+      "verifier": { "profile": "tester", "title": "验收 README 完备 + --check 跑通" },
+      "synthesizer": { "profile": "default", "title": "最终交付报告" }
+    }
+  ]
+}

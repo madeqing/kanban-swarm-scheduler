@@ -1,0 +1,69 @@
+{
+  "task_id": "T-login-system",
+  "title": "实现安全的用户登录系统",
+  "description": "从零搭建一个用户登录功能,含前后端、安全审查、整合测试。\n多 dev 并行实现不同模块,tester 集中审查,synthesizer 整合交付。",
+  "tenant": "demo-login",
+  "created_by": "demo",
+  "max_step_retries": 2,
+  "steps": [
+    {
+      "step_id": "S1-implement",
+      "title": "Step 1: 并行实现登录前后端",
+      "goal": "并行实现登录功能的前端页面和后端 API。前端用 React,后端用 FastAPI,需满足基本安全要求(密码哈希、CSRF 防护、限流)。",
+      "max_step_retries": 2,
+      "wait_max_runtime": 1800,
+      "workers": [
+        {
+          "profile": "dev-frontend",
+          "title": "实现登录页 UI",
+          "body": "用 React + Tailwind 写一个登录页面:\n- 邮箱 + 密码输入\n- 错误提示\n- 提交按钮 loading 态\n- 成功后跳转到 /home\n- 调用 POST /api/login 接口"
+        },
+        {
+          "profile": "dev-backend",
+          "title": "实现登录 API",
+          "body": "用 FastAPI 实现 POST /api/login:\n- 接收 {email, password}\n- bcrypt 校验密码哈希\n- 签发 JWT(24h 过期)\n- 限流 5 次/分钟\n- CSRF token 校验"
+        },
+        {
+          "profile": "dev-data",
+          "title": "实现用户模型和种子数据",
+          "body": "设计 User 模型(SQLAlchemy):\n- id, email, password_hash, created_at, last_login_at\n- 写 3 个种子用户(2 个普通,1 个 admin)用于测试\n- 包含迁移脚本"
+        }
+      ],
+      "verifier": {
+        "profile": "tester-security",
+        "title": "安全审查登录实现",
+        "body": "审查范围:登录页 UI + 登录 API + User 模型\n- 前端:是否泄露密码长度?是否有 autocomplete=off?是否暴露错误细节?\n- 后端:bcrypt cost 是否 >= 10?JWT 是否有 jti 防重放?限流是否覆盖 IP+账号维度?\n- 数据:密码字段是否仅存哈希?种子数据是否清晰标注测试用?\nPASS 时 metadata 加 {\"gate\": \"pass\"}。FAIL 时给出 fix_mode。"
+      },
+      "synthesizer": {
+        "profile": "default",
+        "title": "整合登录模块"
+      }
+    },
+    {
+      "step_id": "S2-integration",
+      "title": "Step 2: 端到端集成测试与文档",
+      "goal": "在 Step 1 基础上,跑端到端集成测试,补充 README 文档,产出可演示的产物。\n\n## 上一步交付物\n(将在运行时被 swarm_drive 自动注入)",
+      "workers": [
+        {
+          "profile": "dev-test",
+          "title": "写 Playwright E2E 测试",
+          "body": "用 Playwright 写 3 个 E2E 场景:\n- 正常登录跳转 /home\n- 错误密码提示\n- 连续 6 次错误密码触发限流\n输出测试报告 (HTML + JSON)"
+        },
+        {
+          "profile": "dev-docs",
+          "title": "写 README 和 OpenAPI 文档",
+          "body": "输出:\n- README.md (安装、启动、登录测试账号、curl 示例)\n- 完善 FastAPI 自动生成的 OpenAPI 文档(加 description 和 examples)"
+        }
+      ],
+      "verifier": {
+        "profile": "tester-qa",
+        "title": "验证 E2E 测试和文档完整性",
+        "body": "检查 E2E 覆盖是否完整、README 是否能复制粘贴就跑起来、OpenAPI 是否有完整 schema。\nPASS 时 metadata 加 {\"gate\": \"pass\"}。"
+      },
+      "synthesizer": {
+        "profile": "default",
+        "title": "生成最终演示产物"
+      }
+    }
+  ]
+}

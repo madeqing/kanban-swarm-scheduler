@@ -1,0 +1,42 @@
+{
+  "task_id": "T-tester-verify",
+  "title": "tester 验收:验证 hermes-config-tool 真能用",
+  "description": "由 tester profile 真去 D:\\HermesProject\\hermes-config-tool 验证 dev 产出的代码,跑 hermes doctor / import / class 检查,反馈给 leader 决定是否可交付。",
+  "tenant": "hermes-tool-verify",
+  "created_by": "tester",
+
+  "_LEADER_CONFIG": {
+    "project_dir": "D:/HermesProject/hermes-config-tool",
+    "deliverables_expected": [
+      "hermes_finder.py",
+      "hermes_config_tool.py",
+      "tests/test_finder.py",
+      "README.md"
+    ]
+  },
+
+  "steps": [
+    {
+      "step_id": "S-verify",
+      "title": "tester 真验收 dev 产出",
+      "goal": "独立到 D:/HermesProject/hermes-config-tool,验收 dev 在 S1/S2/S3 产出的代码。\n\n要做的检查:\n1. 用 python -c \"import hermes_finder; print(hermes_finder.find_hermes_root())\" 验证 finder 真能找到 hermes 根\n2. 用 python -m py_compile hermes_config_tool.py 验证 syntax(不启动 GUI)\n3. 用 python hermes_config_tool.py --check 验证 self-check 模式\n4. cat README.md 验证有 Quickstart / 已知限制 / FAQ\n\n每个检查独立跑出 exit code 0 才算 PASS,任何 FAIL 就把 stderr 引用进 verifier 报告。\n\nverifier 报告最后必须包含 PASS/FAIL + exit codes + 文件路径 evidence。",
+      "max_step_retries": 1,
+      "wait_max_runtime": 600,
+      "wait_poll_interval": 30,
+
+      "workers": [
+        { "profile": "tester", "title": "import + find_hermes_root 测试" },
+        { "profile": "tester", "title": "配置工具 syntax + class 完整性测试" },
+        { "profile": "tester", "title": "--check 模式 + README 检查" }
+      ],
+      "verifier": {
+        "profile": "tester",
+        "title": "汇总所有 evidence 文件,判定 PASS/FAIL,给 leader 报告"
+      },
+      "synthesizer": {
+        "profile": "default",
+        "title": "tester 最终报告:可交付 / 需 dev 改"
+      }
+    }
+  ]
+}

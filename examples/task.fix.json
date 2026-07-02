@@ -1,0 +1,31 @@
+{
+  "task_id": "T-fix",
+  "title": "修复:基于上一步产出的 issue 列表做修复",
+  "description": "单 step 场景:从注释里读 issue 列表,做修复(适合「review 已经跑完,我手动读了 comment,知道改啥」的场景)。",
+  "tenant": "demo-fix",
+  "target_dir": "C:\\Users\\ASUS\\AppData\\Local\\hermes\\skills\\devops\\kanban-swarm-scheduler\\scripts",
+  "max_step_retries": 1,
+  "steps": [
+    {
+      "step_id": "S1-apply-fixes",
+      "title": "根据 issue 列表做修复",
+      "goal": "读本 task comment 上沉淀的 issue 列表(由 review 步骤产出),在 {{target_dir}}/ 下做修复。\n\n## 上一步交付物\n(comment 会注入到这一段,你也可以在这里写具体的修复目标)",
+      "wait_max_runtime": 180,
+      "wait_poll_interval": 20,
+      "workers": [
+        {
+          "profile": "dev",
+          "title": "应用修复并写测试"
+        }
+      ],
+      "verifier": {
+        "profile": "tester",
+        "title": "验证修复有效且没破坏其他"
+      },
+      "synthesizer": {
+        "profile": "default",
+        "title": "生成修复报告(改了什么 / 验证了什么)"
+      }
+    }
+  ]
+}

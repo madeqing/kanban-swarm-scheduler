@@ -1,0 +1,56 @@
+{
+  "task_id": "T-demo",
+  "title": "最小可用样例:扫描指定目录的代码安全问题",
+  "description": "复制后改 4 处就能用:(1) task_id (2) title (3) target_dir (4) workers/verifier/synthesizer 的 profile 名",
+  "tenant": "kanban-demo",
+  "max_step_retries": 2,
+  "target_dir": "/path/to/your/repo",
+  "steps": [
+    {
+      "step_id": "S1-scan",
+      "title": "Step 1: 扫描安全问题",
+      "goal": "对 {{target_dir}} 做安全扫描,产出 issue 列表(JSON 格式输出到 comment)。",
+      "wait_max_runtime": 1200,
+      "workers": [
+        {
+          "profile": "dev",
+          "title": "扫描后端安全问题",
+          "body": "扫描 {{target_dir}} 下:\n- 硬编码 API key / password / secret(grep -rE '(api[_-]?key|password|secret)\\s*=\\s*[\"\\047][^\"\\047]+') \n- 不安全的 hashlib.md5/sha1\n- requests.get 无 verify=False\n- subprocess shell=True\n\n输出:每条 issue 写到这条 task 的 comment,格式 {file, line, severity, issue, fix_hint}"
+        },
+        {
+          "profile": "dev",
+          "title": "扫描前端安全问题",
+          "body": "扫描 {{target_dir}} 下前端代码:\n- innerHTML / outerHTML 字符串拼接风险(XSS)\n- localStorage 存敏感字段(token / password)\n- console.log / debugger 调试残留\n\n输出:每条 issue 写到这条 task 的 comment"
+        }
+      ],
+      "verifier": {
+        "profile": "tester",
+        "title": "验收:issue 列表是否完整准确"
+      },
+      "synthesizer": {
+        "profile": "default",
+        "title": "把两个 worker 的 issue 列表汇总去重"
+      }
+    },
+    {
+      "step_id": "S2-fix",
+      "title": "Step 2: 修复",
+      "goal": "修复 Step 1 报告的 issue。\n\n## 上一步交付物\n(运行时由 swarm_drive 自动注入)",
+      "wait_max_runtime": 1200,
+      "workers": [
+        {
+          "profile": "dev",
+          "title": "修复 Step 1 报告的 issue"
+        }
+      ],
+      "verifier": {
+        "profile": "tester",
+        "title": "验证修复"
+      },
+      "synthesizer": {
+        "profile": "default",
+        "title": "生成修复报告"
+      }
+    }
+  ]
+}

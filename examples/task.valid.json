@@ -1,0 +1,36 @@
+{
+  "task_id": "T-valid",
+  "title": "验证用:30 秒内让 step 超时",
+  "description": "端到端验证: 真实启动 swarm,等待超时,触发恢复指引。运行后请清理 hermes kanban 上的 T-valid 任务。",
+  "tenant": "valid",
+  "created_by": "valid",
+  "max_step_retries": 1,
+  "steps": [
+    {
+      "step_id": "S1-quick",
+      "title": "Step 1: 极简验证(故意超时)",
+      "goal": "验证 swarm 拓扑能正确创建,所有 id 流转正确,wait 超时机制生效。",
+      "max_step_retries": 1,
+      "wait_max_runtime": 30,
+      "wait_poll_interval": 5,
+      "workers": [
+        {
+          "profile": "dev",
+          "title": "验证 worker 1"
+        },
+        {
+          "profile": "dev",
+          "title": "验证 worker 2"
+        }
+      ],
+      "verifier": {
+        "profile": "dev",
+        "title": "验证 verifier"
+      },
+      "synthesizer": {
+        "profile": "default",
+        "title": "验证 synthesizer"
+      }
+    }
+  ]
+}
