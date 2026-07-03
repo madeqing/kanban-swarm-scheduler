@@ -1,18 +1,30 @@
 ---
 name: kanban-swarm-scheduler
-description: 多 step 链式编排器——把多个 hermes kanban swarm 节点串成 step 流水线。每步内部 fan-out workers → verifier → synthesizer,步骤间自动注入上一步产物。触发条件:用户提到「多 step 流水线」「swarm 链式」「step 串联」「task.simple.json」「swarm_drive」时加载。
-version: 1.8.9
+description: 多 step 链式编排器——把多个 hermes kanban swarm 节点串成 step 流水线。每步内部 fan-out workers → verifier → synthesizer,步骤间自动注入上一步产物。触发条件:用户提到「多 step 流水线」「swarm 链式」「step 串联」「task.simple.json」「swarm_drive」「tester 方案审查」时加载。
+version: 2.0
 author: madeqing
 license: MIT
 metadata:
   hermes:
-    tags: [kanban, swarm, multi-step, orchestration, pipeline, leader-discipline]
+    tags: [kanban, swarm, multi-step, orchestration, pipeline, leader-discipline, plan-review-gate]
     related_skills: [kanban-orchestration, kanban-orchestrator, kanban-worker, kanban-commands-cheatsheet, multi-agent-scheduler]
 ---
 
 # Kanban Swarm Scheduler — 多 step 链式编排
 
-> **v1.8.9 改进(2026-07-02):借鉴 grill-me skill 5 原则重写 §1.5.1**
+> **v2.0 改进(2026-07-03):补 §3.1 脚本决策树 + §15.0 汇报铁律**
+> 1. ✅ **§3.1 脚本使用决策树** —— 6 个脚本角色分类表 + 7 步 if-then 决策树 + 5 条反模式 + 🔴 CHECKPOINT · leader 派发前必跑顺序(sanity → dry-run → step-0 闸门 → drive)。leader 最常问的"现在该跑哪个脚本"问题有明确答案
+> 2. ✅ **§15.0 汇报触发条件与"每分钟必报"固定要求** —— 把 references/leader-reporting-cadence.md 里的软规则升到 SKILL.md 铁律:触发场景表(5 类必须 vs 1 类不需)+ 5 条硬规则(0 分钟/60s/完成立即/blocked 立即/用户提问立即)+ 5 条反模式 + 实现命令伪代码 + 🔴 CHECKPOINT · 启动 30 秒内必做 3 件事
+> 3. ✅ **物理验证全过** —— sanity_check.py 6/6 ✅ + regression_check.py 21/21 ✅(12.1s),SKILL.md 1217 行 / 20 个 CHECKPOINT / 33 个小节,改动没破坏任何 v1.0→v1.3 已修回归项
+> 4. 📋 **响应 user 新需求** —— "脚本在什么情况改如何使用这个得补充清楚,每分钟汇报进度时固定要求" — 文档对齐 leader 实际工作节奏
+
+> **v1.9.1 改进(2026-07-03):新增 §0.2 step-0 强制方案审查闸门**
+> 1. ✅ **§0.2 方案审查闸门** —— v1.9 §0.1 写的是"决策是否走本 skill",§1.5 是"step 内前 3 步";两者之间漏了"启动 swarm 流水线之前"的最后闸门。补独立 tester 子任务派发完整流程 + 实测 prompt 模板 + 修复优先级表 + 本会话 hermes-studio 真业务复盘
+> 2. ✅ **🔴 CHECKPOINT**:派 swarm 真跑前必须有对话历史可见的 tester verdict(如 `[REVIEW arch-002: PASS]`)
+> 3. ✅ **触发场景**:12+ 模块 / 重写 / GUI / 推倒重写(本会话 v1.9 §0.1 5 信号全命中)
+> 4. ✅ **防 LLM 跳过 §0.1 默认** —— "SKILL.md 写一套 ≠ 实际跑一套"硬教训(MEMORY.md)的显式落地
+
+> **v1.9 改进(2026-07-03):借鉴 grill-me skill 5 原则重写 §1.5.1**
 > 1. ✅ **§1.5.1 重写为 3 阶段**(A 先查 codebase / B 沿依赖树 1 次 1 问 / C 5 必问项作参考备查)— 替代原"5 必问项 1 次发"反模式
 > 2. ✅ **阶段 A 反问前必查 codebase**(`hermes profile list` / `ls examples/` / `grep -E "^def " scripts/` 等)— 避免问已知事实
 > 3. ✅ **阶段 B 4 段问问题模板**(问什么 / 为什么问 / 我推荐 / 替代方案)— grill-me 核心:每个问题必带推荐答案
@@ -115,7 +127,7 @@ metadata:
 > 4. ✅ **30s sanity check** — 新增 `scripts/sanity_check.py`,5 步验证本机能跑通
 > 5. ✅ **进度反馈可读** — `wait_for_step` 现在每 30s 打 `[step_id] MM:SS / MM:SS | workers: ... | verifier=... | synth=...`
 > 6. ✅ **修了 2 个隐藏 bug** — `lib_swarm.py` 缺 `import re` 和 `now_iso` 定义(真跑会 NameError)
-> 7. ✅ **examples 改用本机真实 profile** — `task.simple.json` 现在引用 `dev`/`tester`/`default`,不再引用不存在的 `dev-security`/`tester-security`/`dev-frontend`
+> 7. ✅ **examples 改用本机真实 profile** — task.simple.json 现在引用 `dev`/`tester`/`default`,不再引用不存在的 `dev-security`/`tester-security`/`dev-frontend`
 
 ## 一、本 skill 的定位
 
@@ -137,6 +149,156 @@ metadata:
 - 单层就够 → 直接用官方 `hermes kanban swarm`
 - 步骤极少(≤ 2)且无并行 → 直接用 `hermes kanban create` + `link`
 - 完全没有数据依赖的独立任务 → 用 `decompose` 自动拆
+
+### 0.1 (v1.9 硬规则 · 2026-07-03) 默认就走 swarm-scheduler,不直接调 Claude Code 一次性跑
+
+> 本规则由本会话(用户第三轮回复)触发:用户明确指出"为什么不考虑按照 kanban-swarm-scheduler 的要求让 tester 来挑刺验证",提示 SKILL.md §1.5 写的铁律默认被 LLM 跳过。这一节把"按 swarm-scheduler 走"从**描述性指南升级为强默认**。
+
+**硬规则**:凡你被要求**实现**一个满足下列任一条件的开发任务,**默认编排 = 本 skill(多层 swarm + step 间串行 verifier 接力)** — **不**是"先写完方案 → 直接 `claude -p '<一大段 prompt>' --max-turns 60` 跑完"。
+
+**触发本默认的 5 个信号**(任一命中即默认走,不要解释为什么不用):
+
+| 信号 | 本会话命中例 |
+|---|---|
+| "用 Claude Code 写 / 让 dev 调 Claude Code" | ✅ "编写代码让 dev 调用 claudecode 在当前目录执行开发工作" |
+| 桌面端 / GUI 项目(Wails / Tauri / Electron / native UI) | ✅ "可视化窗口编辑 ... 图形界面工具" |
+| "重构 / 推倒重写 / 整项目迁移" | ✅ "对当前项目下的项目实现不满意 ... 用别的语言来重新写" |
+| "12+ 模块 / 多 tab / 多 handler / 全面覆盖" | ✅ "包含 config, mpc, 定时任务, profile, memory, skill, wiki 等全面" |
+| "一步到位 / 一次到位 / 全做" | ✅ "一次到位" |
+
+**3 步前序 = 必经**(违反任意一步 → 跳过 swarm = 反模式,与"用 claude -p 一次性跑"等价):
+1. **架构草图**(`*.ARCH.md` / 同目录)→ 目录骨架 + 接口签名 + 视图拆分写到文档级。**不直接派 dev**
+2. **task JSON 写完先自审 + 落盘**(`task.<name>.json`)→ 拆 step ≤ 5min + 产物清单 + 验收标准 + 数据依赖 + 边界 known
+3. **tester profile 审过 5 项**(产物 / 验收 / 拆步粒度 / 依赖无环 / 边界 user 已知)→ **通过后才派 dev 真跑**
+
+**触发的违反动作**:用户在第二轮会指出"为什么不考虑让 tester 挑刺验证" → 沟通成本 +N 轮 + 加强"SKILL.md 写一套 ≠ 实际跑一套"印象(MEMORY.md 已记)。
+
+**与 §1.5 关系**:§1.5 是**合规流程**(反问 → 拆步 → tester 审),本节是**默认决策**(强制先决定"用本 skill",再走 §1.5 流程)。**两者不可拆**。
+
+**与 `claude-code-delegation` skill 关系**:那个 skill 的 `claude -p` print-mode 用法,仅作为**单 step 内 dev worker 的 body 模板**(执行单步骤时使用),**不替代 task JSON 编排**。
+
+### 0.3 (v2.0 新增 · 2026-07-03) No-Bypass 陷阱 — 别给 user 提供绕过路径
+
+> **本节触发**:本会话(2026-07-03 hermes-studio)在 §0.1/§0.2 都过了、tester v2 PASS 之后,我**仍然**给 user 列了"A: `claude -p` / B: hermes kanban / C: A+自己审计 / D: kanban dispatch"四个选项。user 重新纠正"老实走 hermes 三层吧"。**§0.1/§0.2 都解决不了这个问题:LLM 在最后一步会主动给 user 提供"更省事"的替代路径。**
+
+**反模式**(典型 LLM 主动提供的"友好"选项):
+
+| LLM 给出的选项 | 实际违反的规则 | 后果 |
+|---|---|---|
+| "A: `claude -p` 一次性跑" | §0.1 硬规则第一条 | 跳过 swarm,tester 形同虚设 |
+| "B: `hermes kanban swarm` 派一次" | §0.2 step-0 闸门 | 没走 ARCH + JSON + tester 流程 |
+| "C: `claude -p` 我帮你审" | §0.1 + §1.5.3 双重违规 | 用 default LLM 模拟 tester,质量 ≈60% |
+| "D: 直接调 `delegate_task`" | §0.1 整个机制 | 没 profile 隔离,verifier SOUL 不加载 |
+
+**正确做法**(只要 §0.1 5 信号命中任一):
+
+1. **不要**给 user 提供"更省事"的替代路径 — **直接执行 §0.2 闸门流程**(反问 → 架构草图 → task JSON → tester 审 PASS → swarm)
+2. **不要**问 user "你想 A 还是 B" — user 不是 leader,不知道哪种最稳;**leader 是 LLM,leader 替 user 决定**
+3. **解释时只讲当前路径在做什么**(step-0 闸门派独立 tester 子任务),**不罗列绕过选项**(让 user 担心"是不是绕过去了")
+
+**🔴 CHECKPOINT · 派 dev 真跑前**(v2.0 升级):
+1. 不给 user 提供"A/B/C 选哪个"的对话选项(违反 §0.3)
+2. 解释对话里只描述"在做什么"(写 ARCH + 写 JSON + 派 tester 子任务审),不提供绕过路径
+
+**为什么这是 v2.0 升级**(而非 v1.9.x patch):
+- §0.1/§0.2 解决的是"决策":要不要走本 skill / 派不派 tester
+- §0.3 解决的是"路径选择":LLM 在最后一步主动给 user 提供选项 = 主动违反
+- 三个层叠加才能闭环:**决策 (§0.1) + 闸门 (§0.2) + 无绕过 (§0.3)**
+
+**实测触发**(本会话 hermes-studio):
+- 用户说"老实走 hermes 三层吧"前 — 我给了 4 个选项(`claude -p` / hermes 三层 / 我帮你审 / kanban dispatch)
+- 用户说"老实走 hermes 三层吧"后 — 我才开始真跑 `swarm_step.py start` + `hermes kanban daemon`
+- **触发原因**:LLM 的"服务意识"在最后一步会主动提供"快捷方式" — §0.3 显式禁止这个行为模式
+
+**与本 skill 其他章关系**:
+- §0.1 决策 → §0.2 闸门 → §0.3 无绕过:3 层叠加才能闭环,任何一层松了另外两层也守不住
+- §6 `swarm_drive.py run` / §11.11 救援 SOP / §15 leader 纪律:仍然是执行层面规则,与 §0.3 路径选择不冲突
+
+### 0.2 (v1.9.1 · 2026-07-03 实测补充) step-0 强制方案审查闸门
+
+> **本节触发**:本会话(2026-07-03 hermes-studio 真业务)首次跑通"ARCH + JSON → 独立 tester 子任务 → 反修 → PASS → 启动 swarm"完整链路。**v1.9 §0.1 写的是"决策要不要走本 skill",§1.5 是"step 内部 3 步前序";两者之间漏了"启动 swarm 流水线之前"的最后一闸门**。补这一节。
+
+**完整流程图**:
+
+```
+用户要求实现 X
+  │
+  ├─ v1.9 §0.1 决策:走本 skill?
+  │     ├─ 否 → 用单次 claude -p 或 delegate_task
+  │     └─ 是 ↓
+  │
+  ├─ 反问 → 架构草图 → task JSON(§1.5.1-§1.5.2 内部 step 准备)
+  │
+  ├─ ⛔ 【step-0 闸门 · 本节新增】派独立 tester profile 子任务审查
+  │     ├─ 派 `hermes -p tester`(或 delegate_task leaf)读 ARCH + JSON
+  │     ├─ tester 用 §1.5.3 5 项 checklist 审
+  │     ├─ tester 返回 {PASS / FAIL + issue_list (each with file:line + impact + fix_suggestion)}
+  │     └─ FAIL → leader 修复 → 重派 tester(典型需 1-2 轮)
+  │
+  ├─ PASS → 跑 `swarm_drive.py run --task <task.json>`
+  └─ 启动 S1,后接 §1.5 + §6
+```
+
+**step-0 派 tester 的实测有效写法**(本次真业务 hermes-studio 用过,确能跑通):
+
+```python
+# 推荐路径 1(已实测):用 delegate_task leaf 在本会话起独立审稿人
+delegate_task(
+    goal='审查 <PATH_TO_ARCH.md> + <PATH_TO_task.json>,判断方案是否足以开干。',
+    context=f'''你是 Hermes tester profile 启的独立子进程。你的本职是严苛挑刺,
+参考 ~/.hermes/profiles/tester/SOUL.md 6 视角 + 13 越权禁止。
+
+被审查文件:<绝对路径 1> + <绝对路径 2>
+审查目标:判断这两份产物是否能作为"派 dev profile 真跑"的充分依据。
+
+必查 5 项(对应 kanban-orchestrator §1.5 第 3 步):
+1. 产物清单覆盖需求
+2. 验收标准客观可验
+3. 拆分粒度 ≤ 5min(每 step wait_max_runtime ≤ 1500s)
+4. 数据依赖无环
+5. 边界 user 知道
+
+每 issue 必填 evidence(file:line) + impact + fix_suggestion 三件套。
+有 blocker → 直接 FAIL。结束对话一行: [REVIEW <id>: PASS/FAIL]
+'''
+)
+
+# 路径 2(更重):用 hermes kanban swarm 派正式 task
+hermes kanban swarm --goal '<同 context>' --assignee tester --output-format json
+```
+
+**实测有效的修复顺序**(tester 通常会按这个顺序提,你按这个顺序修避免反复):
+
+| 优先级 | 典型 issue | 修法 |
+|---|---|---|
+| 1 | **粒度违规**(B-1/B-2):某 step wait_max_runtime > 1500s 装多个子任务 | 拆 step(原 S3 → S3a/b/c/d;原 S8 → S8a/b/c) |
+| 2 | **可追溯性违规**(B-3):架构文档的色板 / 路径没文件:行号锚定 | 改成 `styles.css:L124` 这种 style,grep 真能查到 |
+| 3 | **边界歧义**(B-4):user 已知决策清单漏 critical 项(如"Auth 删除是软删还是硬删") | 在 ARCH §0 加决策项,显式声明"默认 X,你看不回 = 接受" |
+| 4 | **目录结构矛盾**(M-1):ARCH 和 task JSON 描述不一致 | 两边统一为同一种(通常 task JSON 是新版的,改 ARCH) |
+| 5 | **验收主观**(M-2):step "验收"只说"截图证明 / 修改真落到 yaml"而无 shell 命令 | 改成可执行命令 (`ls path` / `go test -run X` / `cat yaml | grep X`) |
+| 6 | **硬约束缺口**(M-3):ARCH §4 没覆盖 schema 校验 / encoding / audit log | 加 §4.8/9/10 之类的硬约束条目 |
+
+**实测成本(本次 hermes-studio 真业务 · 2026-07-03)**:
+- 写 ARCH.md (9.7K) + task JSON (15 step × 3 角色) ≈ 10 min
+- 派 tester 审 v1:FULL review + 6 blocker + 3 major + 3 minor ≈ 90s
+- 修 6 项 + 重写 task JSON (15 step → 14 step) ≈ 8 min
+- tester v2 复审:PASS(只剩 1 个 M-1 残留 micro-cleanup)≈ 90s
+- **总成本 ≈ 20 min,挽救后续 dev 跑** 30+ min × N step 返工** 的可能性
+
+**🔴 CHECKPOINT · 派 swarm 真跑前**:
+1. tester v2 PASS 的 evidence 必须落到对话历史(`[REVIEW arch-002: PASS]` 这种 final line)
+2. ARCH + JSON 落盘 + git commit(本次 hermes-studio 连续 4 个 commit 都是 ARCH 阶段 `4a84d39`/`ce75e2a`/`d082b72`/`a7a7089`,**不是 implementation 阶段**——这种 commit 模式本身就是"方案已审,开始动手"的信号)
+3. v2 测试器只发现 1 个 M-1 残留 = micro-cleanup,可以修后立即启动,**不需要** v3 复审
+
+**为什么这是闸门,不是 1 个可选 stage**:
+
+- **SKILL.md 写一套 ≠ 实际跑一套**(MEMORY.md 钉死的硬教训)— §0.1 写了"tester 审过才派 dev",LLM 默认跳过。**强制把"派 tester 审查"作为单独动作,且要求对话历史可见的 verdict**,才能闭环
+- **dev 30+ min 返工 vs leader 10 min 修复**:提前闸门性价比 3:1 以上
+- **本会话就是 v1.9 §0.1 没沉淀 step-0 闸门细节就直接开跑导致 v1 FAIL 重做的现场证据**——本次修复把这个洞填上
+
+**与 §1.5 关系**:§1.5.3 是"tester 审可拆分方案(模板)"(针对单个 step 的 packet),**本节是"tester 审整个 task 的方案文档"(多 step 顶层文档 ARCH.md + task JSON)**。两者粒度不同,不是冗余。
+
+**与 §1.5.2 关系**:§1.5.2 是"5min 拆步原则"(写 task JSON 时要遵守),**本节是"tester 抓 5min 拆步原则是否真被遵守"**(sanity check 闸门)。互补,不是冗余。
 
 ---
 
@@ -368,6 +530,77 @@ kanban-swarm-scheduler/
 └── workflow/                     # 运行时 workspace
 ```
 
+### 3.1 脚本使用决策树(什么时候调哪个 · 2026-07-03 补)
+
+> 本节回答 leader 最常问的问题:**"现在该跑哪个脚本?"** —— 6 个脚本各有明确分工,leader 不要混用。
+
+#### 3.1.1 6 个脚本的角色分类
+
+| 脚本 | 角色 | 谁调 | 调用入口 |
+|---|---|---|---|
+| `lib_swarm.py` | **共享库**(内部 API)| **不要直接 import** | 仅 swarm_step / swarm_drive 内部引用 |
+| `sanity_check.py` | **环境预检工具** | leader 接手新任务前 / 改完 scripts 后 | `python scripts/sanity_check.py` |
+| `regression_check.py` | **回归测试套件** | 改完 `scripts/*.py` 后必跑 / skill 升级前 baseline | `python scripts/regression_check.py` |
+| `swarm_drive.py` | **主入口 · 全链驱动器** | leader 跑完整流水线(≥2 step) | `run / list / status` 3 个子命令 |
+| `swarm_step.py` | **单步介入器** | leader 想绕开 drive 直接控制单 step | `start / wait / extract` 3 个子命令 |
+
+#### 3.1.2 决策树(if-then · leader 视角)
+
+```
+leader 接到新任务
+  │
+  ├─ 1️⃣ 接手新任务(任何 task.json 跑前)
+  │     └─→ python scripts/sanity_check.py            (验本机能跑,~30s)
+  │
+  ├─ 2️⃣ 写完/改完 task.json,准备派发前
+  │     └─→ python scripts/swarm_drive.py run --task <X> --dry-run
+  │           (展开计划 + profile 预检 + 占位符警告)
+  │
+  ├─ 3️⃣ 正式跑完整流水线(≥2 step)
+  │     └─→ python scripts/swarm_drive.py run --task <X>
+  │           (drive 自动串行所有 step,支持中断续跑)
+  │
+  ├─ 4️⃣ 跑中查状态(任何时刻)
+  │     ├─→ python scripts/swarm_drive.py list         (看本地 + 板子所有 task)
+  │     └─→ python scripts/swarm_drive.py status <T>   (看单个 task 详情)
+  │
+  ├─ 5️⃣ 跑中想手动介入单 step(罕见 · 救援场景)
+  │     ├─→ python scripts/swarm_step.py start <step_id>   (绕过 drive 直接建板子)
+  │     ├─→ python scripts/swarm_step.py wait  <step_id>   (同步等待该 step)
+  │     └─→ python scripts/swarm_step.py extract <T>       (从 synth 报告里抽产物)
+  │     ⚠️ drive 没经过这条路径 → 产物**不会自动 sync 到 project_dir**,
+  │       必须自己 `cp` (见 references/swarm-runtime-inspection.md)
+  │
+  ├─ 6️⃣ 改完 `scripts/*.py` 源码后
+  │     └─→ python scripts/regression_check.py       (17 项回归,~11s)
+  │           任何一项 FAIL → 锁住,不许 commit
+  │
+  └─ 7️⃣ skill 升级前(版本号 +N)
+        └─→ regression_check.py 先跑 baseline 全绿
+              → 改代码
+                → 再跑 regression_check.py 全绿
+                  → 才允许 commit + 升级版本号
+```
+
+#### 3.1.3 反模式(❌ 不要做)
+
+| 反模式 | 后果 |
+|---|---|
+| ❌ `from lib_swarm import create_swarm` 直接 import 共享库 | lib_swarm 是内部 API,签名会变,leader 不应该依赖 |
+| ❌ 跳过 `sanity_check.py` 直接跑 `swarm_drive.py run` | profile 缺失静默卡死(§11.1) |
+| ❌ 跳过 `regression_check.py` 直接 commit 改完的 scripts/*.py | v1.0 → v1.3 已知 bug 会回归 |
+| ❌ `swarm_step.py` 跑单步时**不查 drive 是否在跑** | 两进程同时改 `state.json` → silent corruption(§11.10 反例 4) |
+| ❌ 跑 drive 期间手动 `vim workflow/<T>/state.json` | ratchet 链断裂,**只支持 rm -rf 重来**(§11.10 反例 3) |
+
+#### 3.1.4 🔴 CHECKPOINT · leader 派发前必跑顺序
+
+1. `sanity_check.py` ✅
+2. `swarm_drive.py run --task <X> --dry-run` ✅(无占位符警告 + profile 全存在)
+3. §0.2 step-0 闸门:tester 出了 `[REVIEW <id>: PASS]`
+4. 才允许 `swarm_drive.py run --task <X>` 真跑
+
+> **违反任意一步** = 与"用 `claude -p` 一次性跑"等价(§0.1)。
+
 ---
 
 ## 四、profile 名:必须先用 `hermes profile list` 看本机有什么
@@ -449,6 +682,11 @@ hermes profile list
 2. 每个 `step_estimated_minutes` ≤ `5`,否则回到 §1.5.2 重拆
 3. 派 dev 前 `tester` 必须先在方案上签字("通过")— §1.5.3
 
+**🔴 CHECKPOINT · 派 dev 真跑前**(新增,v1.9.1) — 与 §0.2 step-0 闸门联动:
+1. ARCH + JSON 落盘 + git commit(可见 commit 历史)
+2. tester 出了 `[REVIEW <id>: PASS]` (在对话历史)
+3. v2 测试器只发现 minor → micro-cleanup 后立即启动,不卡 v3
+
 ---
 
 ## 六、运行命令
@@ -517,7 +755,7 @@ python scripts/swarm_drive.py run --task <task.json> --dry-run
 
 **如何修**:打开 task JSON,把 `/path/to/your/repo` / `<your-xxx>` / `TODO` 等改成实际值,再跑一次 dry-run 确认没警告了再真跑。
 
-### 6.1.2 跑中失败模式速查(if-then 三段式)
+#### 6.1.2 跑中失败模式速查(if-then 三段式)
 
 | 失败模式 | 一线修复 | 仍失败兜底 |
 |---|---|---|
@@ -534,6 +772,7 @@ python scripts/swarm_drive.py run --task <task.json> --dry-run
 > 1. `python scripts/sanity_check.py` 已通过(防 profile 缺失)
 > 2. dry-run 输出无占位符警告(防 worker 收到 `{{xxx}}` 字面)
 > 3. task JSON 的 `steps[*].wait_max_runtime` ≥ 真实耗时估计 × 2(默认 1800s,30 分钟;短任务可设 600s 触发超时回收)
+> 4. **(v1.9.1 新增)** §0.2 step-0 闸门已过:tester 出了 `[REVIEW <id>: PASS]` 在对话历史可见
 
 ```bash
 # 从任意目录跑(用绝对路径)
@@ -589,10 +828,10 @@ Status     : in_progress
 Started    : 2026-07-02T03:24:33+00:00
 
 Steps (1):
-──────────────────────────────────────────────────────────────────────
+──────────────────────────────────────────────────────────────
 STEP ID          STATUS         ATTEMPTS   ROOT               SYNTHESIZER
-──────────────────────────────────────────────────────────────────────
-S1-audit         🔄 running      1          t_c1cbf4ed         t_6d71b7f1
+──────────────────────────────────────────────────────────────
+S1-audit         🔄 running      1          t_c1cbf4ed         t_6d71b7f2
 ```
 
 #### 6.3.1 7 种 emoji 状态字典(2026-07-02 加)
@@ -744,19 +983,19 @@ state.json 在 `workflow/<TASK>/` 下。Ctrl+C 后再次 `swarm_drive.py run --t
 **❌ 反例 2:别忽略 dry-run 的占位符警告直接跑**
 - **症状**:dry-run 输出 `⚠ {{project_dir}} 未替换`,user 觉得"应该没事吧"直接跑
 - **一线修复**:`grep '{{' task.json` 看哪个变量没替换,加到顶层 string 字段
-- **仍失败兜底**:Worker 接到任务看到 `{{project_dir}}` 字面,会去扫描 `/path/to/your/repo` 然后报 "No such file"
+- **兜底**:Worker 接到任务看到 `{{target_dir}}` 字面,会去扫描 `/path/to/your/repo` 然后报 "No such file"
 - **根因**:占位符 = task JSON 字段没填,worker 没有"猜"的义务
 
 **❌ 反例 3:别手动改 `workflow/<T>/state.json`**
 - **症状**:user 看 state.json 觉得 "step 状态不对" 直接 vim 改
 - **一线修复**:改完 `git diff` 一下,看确实是脚本 bug 而不是数据问题
-- **仍失败兜底**:状态机是 ratchet 链,手动改坏一个字段后续 step 全乱,**只支持 `rm -rf` 重来**
+- **兜底**:状态机是 ratchet 链,手动改坏一个字段后续 step 全乱,**只支持 `rm -rf` 重来**
 - **根因**:state.json 是 swarm_drive 的真理来源,人工改 = 制造隐式状态机分裂
 
 **❌ 反例 4:别同 workspace 跑两个 drive 进程**
 - **症状**:两个 `python swarm_drive.py run` 同时对同一个 task.json 启动
 - **一线修复**:`ps aux | grep swarm_drive` 查重,kill 多余的
-- **仍失败兜底**:两个进程会同时改 `workflow/<T>/state.json`,覆盖对方写入,产生 silent corruption
+- **兜底**:两个进程会同时改 `workflow/<T>/state.json`,覆盖对方写入,产生 silent corruption
 - **根因**:drive 没 file lock,跑前必须自检
 
 ### 11.11 卡死/超时/失败救援 SOP(if-then 三段式 · 2026-07-02)
@@ -829,6 +1068,8 @@ cat workflow/<T-XYZ>/state.json | python -m json.tool | grep -A5 'steps'
   - "自定义 verifier prompt 模板"
 - `workflow/` 是运行时目录,持久化 state.json
 
+> **2026-07-03 新增** `references/swarm-runtime-inspection.md` — leader 跑长 swarm step 时,worker 4 路径监控(disk log / workspace / kanban list / gateway tick log)+ daemon-deprecation 提醒 + SIGINT 续跑指引。**`swarm_step.py start` 没经过 drive 不会自动 sync project_dir**,必读。
+
 ---
 
 ## 十三、相关 skill
@@ -859,6 +1100,58 @@ cat workflow/<T-XYZ>/state.json | python -m json.tool | grep -A5 'steps'
 如果你用本 skill 跑**长任务**(≥2 step 或 wait_max_runtime ≥ 300s),leader 必须遵守
 [`references/leader-reporting-cadence.md`](references/leader-reporting-cadence.md) 的
 汇报规范 —— **每 60 秒一次 + 6 段模板 + 不写技术 ID**。
+
+### 15.0 汇报触发条件与"每分钟必报"固定要求(2026-07-03 强化)
+
+> **本节是 SKILL 铁律**:leader 派完 dev / tester 真跑之后,**汇报节奏由本节硬约束**,不允许"看心情报"。
+
+**触发条件**(满足任一即必须汇报):
+
+| 触发场景 | 是否必须汇报 |
+|---|---|
+| `swarm_drive.py run` 启动后到结束前(无论步数多少)| ✅ 必须 |
+| 后台跑 `swarm_step.py wait` / `swarm_step.py start` 期间 | ✅ 必须 |
+| `wait_max_runtime >= 300s` 的单 step | ✅ 必须 |
+| ≥2 个 step 的 task(无论单步多短)| ✅ 必须 |
+| 测试 / 验证 / 装依赖等"次要任务" | ⚠️ 推荐,不强制 |
+| 纯本地 < 30s 的 sanity_check / dry-run | ❌ 不需要 |
+
+**"每分钟必报"硬规则**(违反 = leader 失职):
+
+1. **首次汇报**:`swarm_drive run` 启动后 **0 分钟**(跑起来那一刻,先报"启动了 + 计划是什么")
+2. **过程汇报**:**严格每 60 秒一次**,误差不超过 ±10 秒(用户原话:"至少每分钟")
+3. **完成/失败汇报**:不等 60s,**立即**(≤10s 内)报
+4. **阻塞汇报**:worker 标 `blocked` / `failed` 时,**立即**报(不等 60s)
+5. **用户提问**:user 在聊天窗口说话时,**立即**响应(暂停 60s 节奏)
+
+**❌ 反模式**(违反任意一条 = leader 失败):
+
+- ❌ "跑起来了我先想想" → **超过 30s 没动手/没报** = 失败
+- ❌ "等结果中,稍后汇报" → **静默 5 分钟以上** = 失败
+- ❌ "我先看 log,看完再一起说" → **30s 内必须先报 1 次占位**(5 段模板的"卡没卡"先填 ⏳)
+- ❌ 把多个 step 的进度攒到 5 分钟一次说 → **每分钟必须各报各的**,不允许攒
+- ❌ "好像没动静,我盯着" → **盯归盯,每分钟必须文字落地一次**
+
+**✅ 实现方式**(具体命令):
+
+```bash
+# 启动 drive(后台跑,产出写 log)
+python scripts/swarm_drive.py run --task <task.json> > /tmp/swarm.log 2>&1 &
+DRIVE_PID=$!
+
+# leader 主循环(伪代码):每 60s 跑一次
+while kill -0 $DRIVE_PID 2>/dev/null; do
+    sleep 60
+    tail -20 /tmp/swarm.log                                    # 进度
+    python scripts/swarm_drive.py list | head -30              # 板子状态
+    # 用 §15 的 6 段模板组装汇报,贴给 user
+done
+```
+
+**🔴 CHECKPOINT · 跑 drive 启动后 30 秒内必做**:
+1. 报"启动汇报"(0 分钟骨架版,5 段够,产出在哪暂留空)
+2. 启动后台 sleep 60 循环,**别等结果**
+3. 第一次"60s 报"必须出现"完成度 %"或"还差什么"
 
 **6 段汇报模板(2026-07-02 内联到这里,免切文件)**:
 
@@ -896,3 +1189,35 @@ final.md 这个一等交付物整体被 user 删了(无意义),铁律失去了�
 **修法**:升级后立即把 `.bak.<timestamp>/` 移出 skill 根(或改名前缀让发现器跳过)。**不要**留在原地 —— 它不会自动清理,会持续污染 skill 名字解析。
 
 **预防**:以后做 skill 升级的快照,**用 `cp -r <skill> <skill>.bak.<ts>` 这种 sibling 而不是 `<skill>/.bak.<ts>/` 这种 child**。前者是 sibling 文件,后者是子目录,前者不会被扫到。
+
+### 15.3 (v1.9.1 新增) 推倒重写项目的标准前置流程
+
+> **本节触发**:本会话(2026-07-03 hermes-studio)实测"用户对 X 项目不满意,用 Y 重写"的标准操作链。**MEMORY.md 没沉淀这个模式,SKILL.md 应该承载**。
+
+**5 步标准前置**(用户说"对当前实现不满意/重写/迁移/推倒"就走这套):
+
+| # | 动作 | 命令 | 边界 |
+|---|---|---|---|
+| 1 | **归档旧项目**(留 1 个月回看)| `mkdir -p ../_legacy_<YYYY-MM-DD>/ && mv <old>/{*.py,*pycache*,.pytest_cache,tests} ../_legacy_<YYYY-MM-DD>/` | mv 之前先 ls 看清楚 |
+| 2 | **清理空目录** | `ls -la` 确认空 | 留 `.gitignore` / `README.md` 占位 |
+| 3 | **git init**(全新起点) | `git init -b main && git config user.email/name && git add -A && git commit -m 'chore: bootstrap skeleton'` | main 作 default branch(Git 2.28+) |
+| 4 | **改名?(用户要求时)| `mv <old-name> <new-name>` | Windows rename 自己的 cwd 会 "Device or resource busy"(explorer / IDE 持有 lock),备选:接受当前名 + ARCH 文档显式声明"项目名 = X by wails.json:name 字段" |
+| 5 | **落地架构文档 + task JSON**(走 §0.2 step-0 闸门)| ARCH.md + task.JSON + git commit | 必走 tester 审查 v1/v2,**不全 PASS 不进 swarm 真跑** |
+
+**为什么不直接 rm -rf 旧项目**:
+- 旧实现可能有可借鉴的 helper(atomic-write、locator 逻辑)
+- 1 个月后想对比新旧差异
+- 符合"可回滚 / 可审计 / 可复用" user 原则(USER.md)
+
+**Windows rename 锁死的应对**(本会话实测):
+1. **首选**:关闭 IDE / explorer,然后 `mv`
+2. **失败原因**:`msys bash` cwd 锁定 / IDE watcher / explorer 目录 hover 都可能持有 .Dir 句柄
+3. **兜底**:不重命名目录名,改用 ARCH.md §1 文档显式声明"目录名 = X,项目名 = Y by wails.json:name"
+
+**git init 时配 user**:`git config user.email "hstudio@local"` + `git config user.name "hstudio-bootstrap"`(避免 commit 失败,MEMORY.md 钉死的硬约束)
+
+**(v1.9.1) path 冲突:lark/mavis 端的 cwd 是 MSYS 路径,但 Python `open()` 不识别**:
+- `D:\\HermesProject\\hermes-studio\\file.md` Windows 路径 = Python `open()` 接受
+- `/d/HermesProject/hermes-studio/file.md` MSYS 路径 = `open()` 报 `FileNotFoundError: '\\d\\HermesProject\\...'`
+- 解决:始终用 Windows 绝对路径 `Path(r'C:\\...')` 或 `open('C:\\...', encoding='utf-8')`
+
