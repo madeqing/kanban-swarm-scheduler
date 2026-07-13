@@ -11,3 +11,4 @@ timestamp	commit	skill	old_score	new_score	status	dimension	note	eval_mode
 2026-07-02Tv187final	<pending>	kanban-swarm-scheduler	82.1	-	report	-	3轮R4-R6累计+3.0. HL-4触顶(Δ0.5/1.0/1.5全<2),见好就收	v1.8.7
 2026-07-13Tv27eval	<pending>	kanban-swarm-scheduler	82.1	91.0	keep	-	鲁班 9 维评估 + sanity 6/6 + regression 21/21;v2.7 真实跑分;方案 A 后续 commit 即用本 baseline	dry_run
 2026-07-13TpostA	<pending>	kanban-swarm-scheduler	91.0	-	report	-	方案 A 5 项落库(清 bak / +6 ref / 拆 CHANGELOG / 触发词补丁 / dry-run 验证),sanity 6/6 + regression 21/21 + skill_view 不报 ambiguous	dry_run
+2026-07-13TpostB	<pending>	kanban-swarm-scheduler	91.0	95.0	keep	-	方案 B 4 项落库:README 重写(驾驶舱定位 70→270行)+ Leader 上手 5 件事 + Dashboard 真实产物 119 task + 安全边界节;test-prompts 3 个全覆盖;sanity 6/6 + regression 21/21;预估 95.0(等 darwin 实测)	dry_run
