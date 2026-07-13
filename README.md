@@ -29,6 +29,50 @@
 - **verifier hard gate** — 不接受 LLM 自报"X tests pass",必须真跑命令 + 贴 stdout
 
 > **不做的事**:不替你写业务代码(那是 dev profile 的活)、不改 git 历史、不动 hermes gateway 配置、不跨 workspace 写文件。
+---
+
+## Dashboard 样例(真实运行产物)
+
+跑 `python scripts/swarm_drive.py list` 看到的就是这个表(本机实测,2026-07-13 共 119 task · 2 本地 / 117 板子):
+
+```
+(另有 117 个 worker/verifier/synth 子任务未显示,用 `hermes kanban show <root_id>` 看)
+TASK ID                  SOURCE   STATUS         STEPS  TITLE
+──────────────────────────────────────────────────────────────────────────────────────────
+T-demo                   local    🔄 running      1      最小可用样例:扫描指定目录的代码安全问题
+T-tester-verify          local    🔄 running      1      tester 验收:验证 hermes-config-tool 真能用
+t_0dd9c8b2               board    ✅ done         None   Swarm: [S1-discover] Step 1: 自动探测 hermes 安装位置
+t_22674b65               board    ✅ done         None   Swarm: [S2-ui] Step 2: Tkinter 可视化界面
+t_267ea262               board    📦 archived     None   Swarm: [S1-discover] Step 1: 自动探测 hermes 安装位置
+t_4f1442bf               board    📦 archived     None   Swarm: [S1-audit] Step 1: 代码审查
+t_6af3f347               board    ✅ done         None   Swarm: [S3-docs-and-check] Step 3: README + hermes
+...
+共 119 个 task(2 本地 / 117 板子)
+```
+
+**关键 emoji**(leader 必备视觉词典):
+- ✅ `done` / 🔄 `running` / ⏳ `ready` — 正常,不介入
+- 🚫 `blocked` / ❌ `failed` — **必介入**(§11.11.1)
+- 📋 `todo` / 📦 `archived` — 正常(hermes 自动 archive)
+
+**status 子命令看单个 task**:
+
+```
+$ python scripts/swarm_drive.py status T-demo
+
+Task ID    : T-demo
+Title      : 最小可用样例:扫描指定目录的代码安全问题
+Status     : in_progress
+Started    : 2026-07-13T...
+
+Steps (1):
+──────────────────────────────────────────────────────────────
+STEP ID          STATUS         ATTEMPTS   ROOT               SYNTHESIZER
+──────────────────────────────────────────────────────────────
+S1-scan          🔄 running      1          t_<root_id>         t_<synth_id>
+```
+
+---
 
 ---
 
