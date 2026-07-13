@@ -1,6 +1,6 @@
 ---
 name: kanban-swarm-scheduler
-description: 多 step 链式编排器——把多个 hermes kanban swarm 节点串成 step 流水线。每步内部 fan-out workers → verifier → synthesizer,步骤间自动注入上一步产物。触发条件:用户提到「多 step 流水线」「swarm 链式」「step 串联」「task.simple.json」「swarm_drive」「tester 方案审查」时加载。
+description: 多 step 链式编排器——把多个 hermes kanban swarm 节点串成 step 流水线。每步内部 fan-out workers → verifier → synthesizer,步骤间自动注入上一步产物。**触发条件**(以下任一即加载):「多 step 流水线」「swarm 链式」「step 串联」「task.simple.json」「swarm_drive」「tester 方案审查」(正常路径)/「pipeline 跑挂了」「task 卡 ready 不动」「worker 静默没产出」「swarm_drive 退出码 3/4/5」「leader 急躁想派 LLM 覆盖」「verifier 报 PASS 但产物没落盘」(失败模式)/「STEP-0 闸门 / step-0 gate」「想跑 swarm 真业务前先审方案」(方案审查闸门)。**不要用于**:单 step 任务(直接 `hermes kanban swarm`)、无数据依赖的独立任务(直接 `decompose`)。
 version: 2.7
 author: madeqing
 license: MIT
