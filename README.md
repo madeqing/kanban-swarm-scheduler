@@ -54,6 +54,26 @@ python scripts/swarm_drive.py run --task examples/<你的 task>.json
 
 ---
 
+## Leader 上手 5 件事
+
+跑本 skill 前,leader(派 dev / tester 的智能体)**必须**把下面 5 件事刻在脑子里。漏任何一件,真业务里就会翻车:
+
+| # | 事 | 为什么重要 | 违反后果 |
+|---|---|---|---|
+| 1 | **不写 `worker.body`** | body 留给 dev profile 接到 task 后自己展开 | leader 滑到 dev 视角,自己写业务代码 |
+| 2 | **反问 → 拆步 → tester 审**(§1.5) | "SKILL.md 写一套 ≠ 实际跑一套"是真业务硬教训 | dev 跑了 30min 才返工,leader 失职 |
+| 3 | **派完先观测,1min 没动进排查**(§15.5) | worker 卡 `ready` 38 min 不动的事真发生过 | 立刻派 LLM 覆盖 = 冲突 + 文件覆盖 |
+| 4 | **每 60s 报 6 段**(§15.0) | user 看不到进度就以为卡死 | 静默 5min = leader 失职,user 会指出 |
+| 5 | **verifier body 末尾必贴 HARD GATE** | LLM 自报 "36 tests pass" 实际只跑 1 遍的事发生过 | 测试通过数不可信,prod 出事 |
+
+**反模式 vs 正例**:
+- ❌ `swarm_step.py start` 直接派 worker → 38 min 不动(只创建 task record,不 spawn)
+- ✅ `swarm_drive.py run --task <X>` 真 driver(自动 claim + wait + sync)
+- ❌ 看到 `blocked` 立刻 `unblock` → 假阳性,根因没查清
+- ✅ 先 `hermes kanban log <task_id>` 找根因,再决策
+
+---
+
 ## 触发方式
 
 **正常路径**(用户让你做这些事时加载):
