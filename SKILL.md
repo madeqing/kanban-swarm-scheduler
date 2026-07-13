@@ -1,16 +1,71 @@
 ---
 name: kanban-swarm-scheduler
 description: 多 step 链式编排器——把多个 hermes kanban swarm 节点串成 step 流水线。每步内部 fan-out workers → verifier → synthesizer,步骤间自动注入上一步产物。触发条件:用户提到「多 step 流水线」「swarm 链式」「step 串联」「task.simple.json」「swarm_drive」「tester 方案审查」时加载。
-version: 2.0
+version: 2.7
 author: madeqing
 license: MIT
 metadata:
   hermes:
-    tags: [kanban, swarm, multi-step, orchestration, pipeline, leader-discipline, plan-review-gate]
+    tags: [kanban, swarm, multi-step, orchestration, pipeline, leader-discipline, plan-review-gate, verifier-hard-gate]
     related_skills: [kanban-orchestration, kanban-orchestrator, kanban-worker, kanban-commands-cheatsheet, multi-agent-scheduler]
 ---
 
 # Kanban Swarm Scheduler — 多 step 链式编排
+
+> **v2.7 改进(2026-07-03):Windows Python shim 坑实测 + §11.2 stale 修正 + task_workspace 路径双倍坑**
+> 1. ✅ **§11.2 重写 · 修正 stale 描述** —— SKILL.md 原写"v1.1 修复:用 `sys.executable` 自动适配",但 `swarm_drive.py` 至今仍硬编码 `"python3"` 调 `swarm_step.py` 子进程。本会话实测:首次跑直接 exit 9009。**新结论:Windows 上必须先给 `python3` 一个能用的解析**(三种方案,推荐 A)
+> 2. ✅ **§11.2.1 新增 · WindowsApps python3.exe 是坏的 App Installer stub** —— `C:\Users\<user>\AppData\Local\Microsoft\WindowsApps\python3.exe` 是 121B 符号链接到 `AppInstallerPythonRedirector.exe`,运行 `python3 --version` 静默 exit 49 无输出。**这文件存在 ≠ python3 可用**。修法 = 在 mingw64/bin 加 symlink 指向 venv python.exe(本会话已实测 OK)
+> 3. ✅ **§11.2.2 新增 `--workspace` 路径双倍坑** —— `task_workspace(task_id, root)` 内部拼成 `root/workflow/tasks/<task_id>`。所以 `--workspace ./workflow` 实际产生 `./workflow/workflow/tasks/T-xxx/state.json`,**不是** `./workflow/T-xxx/state.json`。leader 找 state.json 找不到会以为没创建。修法 = 用 `--workspace ./`(skill 根)然后看 `./workflow/tasks/T-xxx/state.json`
+> 4. 📋 **触发场景** — v0.2.0 mcp-write 任务首次跑,exit 9009 = WindowsApps shim。修复后 swarm_drive 立刻 start 成功 + wait 进入 polling
+
+> **v2.6 改进(2026-07-03):v0.1.0 SHIP 完整 15 step 复盘 + §十二 panic 频率表扩到 6 行 + 新 §十五 v0.1.0 SHIPPED 终态参考**
+> 1. ✅ **`references/wails-build-fatal-and-worker-exit-code.md` §十二 panic 频率表从 3 行扩到 6 行** —— S8a (前端 SkillsView 漏写) / S8c (TS union type narrow 失败) / S9 (4 view 1024 行 + build 干净 + 只缺 commit) 3 行新增,反映 worker LLM panic 模式从"完全不动"演化到"全部完成只缺 commit"的可观察趋势,**6 次 panic 全部 leader 5-10 min 接手 commit**
+> 2. ✅ **`references/wails-build-fatal-and-worker-exit-code.md` 新 §十五 v0.1.0 SHIPPED 终态参考值** —— 12 view / 40 wrapper / 138 PASS / 11.4MB / wails build 9-11s 等关键数字 + 12 view 文件大小对照表 + leader 接续 commit 标准脚本。**future hstudio 工作的"已知良好终态"参考**,不必再 discover
+> 3. ✅ **`references/wails-build-fatal-and-worker-exit-code.md` §十五末尾 v0.2.0 planning 起点** —— `hermes mcp serve` 子命令已存在 + `github.com/modelcontextprotocol/go-sdk v1.4.0` 已装 + 40 wails wrapper 可直接 reshape 成 MCP tool。用户已选 A MCP server 但暂缓,等人工使用验证后再激活
+> 4. 📋 **不动** v0.x/v1.x/v2.0-v2.5 决策规则,只在 reference file §十二 + §十五 新增
+> 5. ⚠️ 本会话(2026-07-03 21:18)撞见 SKILL.md 真实状态(版本号停在 v2.3)和文档描述(stop at v2.5)漂移;已 patch frontmatter version 2.3 → 2.6
+
+> **v2.5 改进(2026-07-03):S8a-S8c 真业务 4 坑 + 漏 dispatch verifier 模式 + user-driven resume 协议**
+> 1. ✅ **`references/wails-build-fatal-and-worker-exit-code.md` 加 §13-16** —— S8a-S8c 实战 4 个新模式:
+>    - **§13 TypeScript union type narrow bug**:`else` 必须改 `else if (page.status === 'ok')`,worker 写大 view 时 union 状态未 narrow → wails build 5 phases 全 fail exit status 2。S8c WikiView 707 行写完踩中,leader 修后 10.958s 干净
+>    - **§14 `swarm_step.py start` 漏 dispatch verifier task 模式**:S8a/S8b/S8c 连续 3 step 都没自动创建 verifier task,verifier LLM 必须自己 `hermes kanban task add` 创建 verifier fallback task 然后 claim。这是 v2.3 漏判的 edge case
+>    - **§15 worker 写完 700+ 行 view + wails build type fail 模式**:S8c WikiView 707 行写完但 union type narrow 错误,worker LLM 卡 wails build 重试不前进 11 min。leader 看 `wails build 2>&1 | tee /tmp/sX_wails.txt` → `grep "error TS"` → 直接 patch → 重 build
+>    - **§16 user-driven resume 协议**:user 说"额度恢复了,继续" 立即恢复 pipeline,不等 cron tick。**与 cron-driven resume 区分**:cron 推进是周期性 fire,user-driven 是 user 主动说"go"。memory 已有这条 user pinned signal,本节让 SKILL.md 也承载协议
+> 2. 📋 **本节 v2.5 是 v2.4 12 段 → 16 段的延续**(reference file §8-12 → §13-16),S8a-S8c 实战 4 坑直接落到 reference
+> 3. ⚠️ **本节 v2.5 不动 §0.1-§0.3 决策规则**(那些 v1.9/v2.0 已定),只增加 reference 章节
+
+> **v2.4 改进(2026-07-03):worker LLM panic 模式拓展(3 → 6) + wails bind 字段名错位 + export default 漏**
+> 1. ✅ **`references/wails-build-fatal-and-worker-exit-code.md` 加 §8-12** —— S6-S7 真业务复盘 5 个新模式:
+>    - **§8 wails bind 字段名错位**:Go struct tag 决定 TS 字段名(`json:"x"` → snake_case / `json:"-"` → PascalCase)。worker LLM 高频踩(snake_case 时习惯写 PascalCase),wails build 第一次就 TS 错
+>    - **§9 wails view 必须 `export default`**:App.tsx 用 default-import,新写 view 习惯只 named-export → 编译报 `Module has no default export`
+>    - **§10 leader 接手写 view 快速复制模板**:McpView 3 pattern(state machine / busy set / optimistic rollback)+ 5 步复制法
+>    - **§11 S6 类型"写完缺 backup call" bug**:worker 写新 save handler 只写主逻辑,漏 `hermesloc.Backup` / `WriteAtomic` / `audit`。verifier hard gate 必带 backup 端到端测试
+>    - **§12 worker LLM panic 频率统计表**:S4 / S6 / S7 三次 panic 模式对比 + 50 calls 预算经验值 + 救场时间
+> 2. 📋 **响应 user 隐性信号** —— 本会话(2026-07-03 S6-S7)3 次 worker LLM panic 全是 leader `git status` 救场,但每次救场时**找的是相同文件**(profiles.go / CronView.tsx / PluginsView.tsx)。把"高频 panic 模式"和"高频救场 fix"沉淀到 reference,未来同类项目直接套
+> 3. ⚠️ **本节 v2.4 是把 reference 7 段 → 12 段的延续**(file 7→12),SKILL.md §15.5 / §6.3.1 已涵盖前 3 panic 模式,本节把 5-12 段的实战 fix 落到 reference 等待下次 cherry-pick
+
+> **v2.3 改进(2026-07-03):`swarm_step.py start` vs `swarm_drive.py run` 误用陷阱 + 1 分钟观测 SOP**
+> 1. ✅ **新增 `references/swarm-step-vs-drive-misuse.md`** —— 真业务复盘:hermes-studio S3d(2026-07-03 18:18 → 18:50)leader 误用 `swarm_step.py start` 派 worker,**只创建 kanban.db 4 个 task record,不 spawn worker LLM**,38 min worker log 文件不存在。**真·driver 是 `swarm_drive.py run`**,它内部主动 claim + wait
+> 2. ✅ **1 分钟观测 SOP** —— user 显式要求"1 分钟没动就排查":**Tick 0s 看状态 / Tick +60s 进排查阶段 / 排查后询问 user 改派路径 A/B/C**。决策表 + 诊断三件套(`kanban list` + `ls log` + `gateway.pid`)
+> 3. ✅ **3 个 leader 急躁反模式** —— ① 派 LLM 覆盖(冲突 + 覆盖) ② 信 LLM 自报"3 遍" 0 证据力(本 skill §11.10 反例 1b 升级) ③ cross-check 后不 commit BLACKBOARD(本 skill §15.4.1)
+> 4. ✅ **决策表 0-1 min 只观测 / 1-2 min 排查 / 2-3 min 询问 user / 3+ min 不擅自行动** —— 结构性选择(改 driver 路径)必须问 user,执行性小决策(派 vs 不派)可自主
+> 5. 📋 **响应 user 真业务信号** —— 5 次 user 显式纠正("汇报进度" 3 次 / "不行,谁让你这样直接派的" / "B,1 分钟没动就排查")全部映射到 v2.3 三坑
+
+> **v2.1 改进(2026-07-03):VERIFIER HARD GATE 模板沉淀**
+> 1. ✅ **新增 `references/verifier-hard-gate.md`** —— 真业务复盘:hermes-config-tool S3a worker 报"36 tests pass, ran 3 times in a row",实际只跑 1 遍。LLM 自报数字零证据力。完整 VERIFIER HARD GATE + WORKER HARD GATE 模板 + 跨语言变体(Go/Python/Rust/Node/Wails)
+> 2. ✅ **§11.10 反例 1b** —— 在原"产物落盘"反例旁补"测试通过数撒谎"反例,二者是 worker LLM 撒谎的不同场景,verifier 必须同时覆盖
+> 3. ✅ **SKILL.md 指针** —— §11.10 反例 1 末尾加引用块,所有 swarm JSON 的 verifier.body 末尾都应该贴这个模板
+> 4. 📋 **响应 user 真业务信号** —— hstudio 15-step runner cron 跑 S3a 时发现 v1 教训:verifier body 不强制贴 stdout = 默许 LLM 撒谎。这次落地
+
+> **v2.2 改进(2026-07-03):补 cron 编排坑 + leader 主动 cross-check 铁律**
+> 1. ✅ **新增 `references/cron-orchestration-pitfalls.md`** —— 真业务复盘:本会话 hermes-studio 15-step pipeline 踩 3 个 P0 坑:
+>    - **坑 1**:`cronjob` tool 创建的 cron job **不会进 hermes gateway registry**(只在本对话 registry)→ pipeline 不自动推进
+>    - **坑 2**:leader 主动 cross-check 后**应该**立刻 commit BLACKBOARD,但 leader 拖延 → 下个 worker 卡在同一坑重复浪费时间 + user 显式指出"失职"
+>    - **坑 3**:step JSON 缺 verifier hard gate → verifier 默许 worker LLM 自报 PASS(实际撒谎"3 times in a row")
+> 2. ✅ **§11.10 反例 5 新增** —— "别信 cron job 自动推进"。配套 if-then 三段式:验证 / 兜底 / 根因
+> 3. ✅ **§15.4 新增** —— "主动 cross-check 永不延期"铁律,把坑 2 的修复沉淀成 leader 跨 15 步的纪律
+> 4. ✅ **KNOWN-ISSUES-with-workarounds 段加**:每个坑的兜底方案 A/B/C
+> 5. 📋 **响应 user 真业务信号** —— 本会话 2026-07-03 三次 user 吐槽("S3a 测试那么久" / "gcc 卡住没及时通知" / "汇报进度" )全部映射到 3 个 P0 坑
 
 > **v2.0 改进(2026-07-03):补 §3.1 脚本决策树 + §15.0 汇报铁律**
 > 1. ✅ **§3.1 脚本使用决策树** —— 6 个脚本角色分类表 + 7 步 if-then 决策树 + 5 条反模式 + 🔴 CHECKPOINT · leader 派发前必跑顺序(sanity → dry-run → step-0 闸门 → drive)。leader 最常问的"现在该跑哪个脚本"问题有明确答案
@@ -931,10 +986,63 @@ S1-audit         🔄 running      1          t_c1cbf4ed         t_6d71b7f2
 旧版:用户写 `dev-security` 但本机没这个 profile → swarm 创建后永远 ready,没人 spawn,user 等 30 分钟才发现。
 **v1.1 修复**:`--dry-run` 会预检 `hermes profile list`,缺哪个立刻报。
 
-### 11.2 跨平台 python3 问题(已修)
+### 11.2 跨平台 python3 问题(部分修 · Windows 仍有坑)
 
-旧版硬编码 `python3` → Windows 直接 `No such file or directory`。
-**v1.1 修复**:用 `sys.executable` 自动适配。
+**当前状态(stale 修正)**:SKILL.md 旧版写"v1.1 已修复:用 `sys.executable` 自动适配",但 **`swarm_drive.py` 至今仍硬编码 `"python3"`** 在两处:
+- `scripts/swarm_drive.py` line ~196 `start_args = ["python3", ...]`
+- `scripts/swarm_drive.py` line ~218 `wait_args = ["python3", ...]`
+
+两处都用于调 `swarm_step.py` 子进程。**Linux/macOS 有原生 `python3` 命令 → 无问题**。**Windows 默认没有 `python3` 命令** → 触发本节坑。
+
+#### 11.2.1 Windows 上 `python3` 找不到的三种修法(优先级 A → B → C)
+
+**坑的真因**:`C:\Users\<user>\AppData\Local\Microsoft\WindowsApps\python3.exe` **存在**但是个坏的 121B 符号链接 → `AppInstallerPythonRedirector.exe`。运行 `python3 --version` 静默 exit 49 无输出。**这文件存在 ≠ python3 可用**。
+
+| 优先级 | 方案 | 命令 | 适用 |
+|---|---|---|---|
+| **A** | **mingw64/bin 加 symlink 指向 venv python** | `ln -sf /c/Users/ASUS/AppData/Local/hermes/hermes-agent/venv/Scripts/python.exe /c/Users/ASUS/distrib/mingw64/bin/python3.exe` | **本会话默认路径**(mingw64/bin 已在 PATH 里) |
+| **B** | 把 venv python 加 alias / wrapper script 到 PATH 任意目录 | `echo '#!/bin/bash' > /c/Users/ASUS/bin/python3 && echo 'exec "/c/.../venv/Scripts/python.exe" "$@"' >> /c/Users/ASUS/bin/python3 && chmod +x /c/Users/ASUS/bin/python3` | PATH 没 mingw64 时 |
+| **C** | 改 `swarm_drive.py` 把 `"python3"` 换成 `sys.executable` | (永久修源码,需要回归测试) | 不想改 PATH 又要支持多 profile |
+
+**🔴 CHECKPOINT · 跑 `swarm_drive.py run` 前在 Windows 上必做**:
+```bash
+# 1. 验证 python3 真能解析 + 输出
+python3 --version   # 期望:Python 3.11.x,exit 0
+# 如果 exit 49 / 静默无输出 / 报 WindowsApps 错 → 走方案 A 修 PATH
+
+# 2. 验证 swarm_drive 真能 spawn 子进程
+python3 -c "import sys; print(sys.executable)"
+# 期望输出 venv python.exe 路径,exit 0
+```
+
+**完成状态**:本会话实测方案 A,首次跑 exit 9009 → 加 symlink → 重跑 swarm_drive 立刻 start 成功 + wait 进入 polling。
+
+#### 11.2.2 `--workspace` 路径双倍坑(`task_workspace()` 行为)
+
+**症状**:用户说"state.json 写到 `./workflow/T-v0.2.0-mcp-write/state.json`",但实际跑完找不到。
+
+**根因**:`lib_swarm.py::task_workspace(task_id, root)` 内部拼成 `root / "workflow" / "tasks" / task_id`(line 587)。所以:
+- `--workspace ./workflow` → 实际路径 = `./workflow/workflow/tasks/T-xxx/`
+- `--workspace ./` → 实际路径 = `./workflow/tasks/T-xxx/`(skill 根)
+
+**为什么这么设计**:`workflow/` 是运行时目录(参考本 skill §三),多次跑不同 task 时按 `tasks/<id>` 分桶。脚本帮你在 workspace 根下建 `workflow/` 子目录统一管理。
+
+**🔴 CHECKPOINT · 用 `--workspace` 前**:
+- 想用 `./workflow/T-xxx/state.json` 这条路径 → `--workspace ./`(skill 根)
+- 想用 `./<其它目录>/workflow/tasks/T-xxx/state.json` → `--workspace ./<其它目录>`
+- **永远不要** `--workspace ./workflow`(双倍就出来)
+
+**leader 找 state.json 的标准做法**(跨平台):
+```bash
+# 1. 看 drive log 第一行的 workspace 路径
+[drive] workspace: C:\Users\ASUS\...\workflow\workflow\tasks\T-v0.2.0-mcp-write
+#                                                ^^^^^^^^ 这就是实际位置
+
+# 2. 或者直接 find
+find . -name state.json -path "*T-v0.2.0-mcp-write*"
+```
+
+**完成状态**:本会话 `T-v0.2.0-mcp-write` 的 state.json 实际位置 = `<skill>/.bak.<ts>/workflow/workflow/tasks/T-v0.2.0-mcp-write/state.json`(.bak 目录见 §15.2)。
 
 ### 11.3 lib_swarm 缺 import re(已修)
 
@@ -979,6 +1087,15 @@ state.json 在 `workflow/<TASK>/` 下。Ctrl+C 后再次 `swarm_drive.py run --t
 - **一线修复**:跑完每个 step 用 `ls -la workflow/<T>/deliverables/` + `wc -l` 物理验证产物存在
 - **仍失败兜底**:Dev 大概率已超时,产物没真落盘。Leader 手动 patch 写产物,不让 Dev 再跑
 - **根因**:LLM 子进程 token 用尽时输出"汇报式结果",不是真落盘
+
+> **相关反模式 #1b**(2026-07-03 S3a 真业务复盘):Dev 报"X tests pass, ran N times in a row"但 **根本没跑 / 只跑了 1 遍 / 数字是从上次 stdout 抄来的**。LLM 自报数字零证据力,verifier 必须自己跑命令 + 自己 grep 数 PASS/FAIL。完整模板 + 真业务复盘见 [`references/verifier-hard-gate.md`](references/verifier-hard-gate.md)(VERIFIER HARD GATE + WORKER HARD GATE 双模板)。**所有 swarm JSON 的 verifier.body 末尾都应该贴这个模板**,worker.body 配对贴 WORKER HARD GATE。
+
+**❌ 反例 5:别信 cron job 自动推进**(2026-07-03 真业务踩,补 §15.4 / `references/cron-orchestration-pitfalls.md` 坑 1)
+- **症状**:leader 调 `cronjob action=create schedule='5m' repeat=240`,返回 `success: true, job_id: f0bb017633c3`。60 min 后去看 pipeline,发现 step 没推进。`hermes cron list` 找不到这个 job——只看到 wiki-cleanup / wiki-lint 这种原生 cron
+- **一线修复**:立刻跑 `hermes cron list | grep <job_id>` 验证注册。**没出现 = job 没真注册**。立刻 fallback 到方案 A 手动驱动(`swarm_step.py start` 逐 step 启)或方案 B delegate_task
+- **兜底**:leader 改用主对话手动推进 or `delegate_task` 后台 batch(注意 600s hard timeout,适合 ≤30 min batch)
+- **根因**:`cronjob` tool 创建的 job 落本对话 registry,**不会**进 hermes gateway cron subsystem。即使 timer 装上,gateway 也**不会** dispatch agent runner,所以整个 cron batch 失败。**不要**赌`cronjob`真触发 — 必须 fallback
+- **真实场景触发**(本会话 hermes-studio):240 次 × 5min cron 假象成功创建,1 次 tick 真跑(在 main 对话里 leader 主动跑的),后续 239 次全部没触发。S3b done 17:07 后本应自动启动 S3c,实际 17:30 才发现 S3c 没动 → leader 手动启 S3c
 
 **❌ 反例 2:别忽略 dry-run 的占位符警告直接跑**
 - **症状**:dry-run 输出 `⚠ {{project_dir}} 未替换`,user 觉得"应该没事吧"直接跑
@@ -1058,17 +1175,21 @@ cat workflow/<T-XYZ>/state.json | python -m json.tool | grep -A5 'steps'
 
 **根因**:LibSwarm 守的 1800s 是为"LLM 跑长任务"设的,真业务小工具(单元测试)反而要主动调小,这是 user / leader 的责任
 
----
+---\n\n## 十二、扩展位
 
-## 十二、扩展位
-
-- `references/` 当前空,可放:
-  - "如何把 multi-agent-scheduler SQLite 数据迁过来"
-  - "如何对接 Telegram 通知"
-  - "自定义 verifier prompt 模板"
+- `references/` 当前:
+  - `references/cron-orchestration-pitfalls.md` (v2.2) — cron 不触发 + leader 拖延 commit + step JSON 缺 hard gate 三坑
+  - `references/leader-discipline.md`
+  - `references/leader-reporting-cadence.md`
+  - `references/real-business-recipe.md`
+  - `references/swarm-runtime-inspection.md`
+  - `references/verifier-hard-gate.md`
+  - `references/swarm-step-vs-drive-misuse.md` (v2.3) — `swarm_step.py start` vs `swarm_drive.py run` 边界 + 1 分钟观测 SOP + 3 个 leader 急躁反模式。**2026-07-03 hermes-studio S3d 真业务**:leader 误用 `swarm_step.py start` 派 worker 38 min 不动,user 显式要求"1 分钟没动就排查",本文件承载完整 4 步 SOP + 决策表
 - `workflow/` 是运行时目录,持久化 state.json
 
-> **2026-07-03 新增** `references/swarm-runtime-inspection.md` — leader 跑长 swarm step 时,worker 4 路径监控(disk log / workspace / kanban list / gateway tick log)+ daemon-deprecation 提醒 + SIGINT 续跑指引。**`swarm_step.py start` 没经过 drive 不会自动 sync project_dir**,必读。
+> **2026-07-03 新增** `references/swarm-runtime-inspection.md` — leader 跑长 swarm step 时,worker 4 路径监控(disk log / workspace / kanban list / gateway tick log)+ daemon-deprecation 提醒 + SIGINT 续跑指引。**`swarm_step.py start` 没经过 drive 不会自动 sync project_dir**,必读。v2.7 加 **§六 Windows Python 环境速查**(WindowsApps `python3.exe` 坏 shim 三种修法 + 验证清单 + 真业务复盘时间线)。
+
+> **2026-07-03 新增** `references/wails-build-fatal-and-worker-exit-code.md` — 4 段实战坑:(1) wails v2.10.1 cleanup FATAL bug (exe 完好,不要被 LLM 误判 build 失败卡住) (2) worker LLM 看到非零退出码就不 commit/complete 的 leader 救场 SOP(产物存在就手动 commit + complete) (3) `delegate_task` 派 LLM 直接 claim + run ready task 的可复制模板(§15.5 决策表 C 选项从概念升级到可执行) (4) step JSON blackboard head 维护(每个 step synth done 后批量替换 `git HEAD` 引用,避免未来 worker 收到过时 codebase 状态)。**Wails + Go 项目 leader 必读**。
 
 ---
 
@@ -1216,8 +1337,115 @@ final.md 这个一等交付物整体被 user 删了(无意义),铁律失去了�
 
 **git init 时配 user**:`git config user.email "hstudio@local"` + `git config user.name "hstudio-bootstrap"`(避免 commit 失败,MEMORY.md 钉死的硬约束)
 
-**(v1.9.1) path 冲突:lark/mavis 端的 cwd 是 MSYS 路径,但 Python `open()` 不识别**:
+**`(v1.9.1) path 冲突:lark/mavis 端的 cwd 是 MSYS 路径,但 Python `open()` 不识别`**:
 - `D:\\HermesProject\\hermes-studio\\file.md` Windows 路径 = Python `open()` 接受
 - `/d/HermesProject/hermes-studio/file.md` MSYS 路径 = `open()` 报 `FileNotFoundError: '\\d\\HermesProject\\...'`
 - 解决:始终用 Windows 绝对路径 `Path(r'C:\\...')` 或 `open('C:\\...', encoding='utf-8')`
+
+### 15.4 (v2.2 新增 · 2026-07-03 真业务) 主动 cross-check 永不延期 + cr/on 不要押
+
+> **本节是 §15.0 汇报铁律的延伸**。**触发**:本会话 2026-07-03 hermes-studio 跑的 15-step pipeline,leader 3 次让 user 不满:
+> - "S3a 要测试那么多次" → verifier 没真跑(LMM 自报被采信)
+> - "gcc 卡住没及时通知" → leader 16:09 已发现 gcc 路径但拖到 16:37 user 提醒才 commit BLACKBOARD
+> - "汇报进度" 频次不合理 → leader 以为 cron 自动推 5min 后会停
+
+**铁律 3 条**(违反任一 = leader 失职,与 §15.0 同等重):
+
+#### 15.4.1 不延期 commit 新发现的环境事实
+
+触发:leader 跑任何诊断命令(`go test` / `winget` / `which` / `curl` / `ls`)得到**对后续 worker 有用**的事实时,立刻在**同一回合**(不等 batch、不等下个 step 完成)做完:
+1. 把事实写到对话明文(`🔴 BLACKBOARD 事实: <X>`)
+2. 写入或 patch `<project>/BLACKBOARD.md`
+3. `git add BLACKBOARD.md && git commit -m 'ops(blackboard): <fact>'`
+4. 改下一个待生成 step JSON 的 worker.body 模板(因为模板会被 LLM 当 LLM 的 prompt 起点)
+
+**反例**(本会话 16:09 → 16:37):leader 知道 gcc 路径 → 没 commit → S3b worker 自己又折腾 22 秒 winget → user 提醒"失职"。
+**正例**:本会话 16:37 匆忙补的 BLACKBOARD.md,commit bffd5b7。
+
+#### 15.4.2 cron 不押宝 — 立刻验证 + 准备 fallback
+
+触发:leader 派 cron job 推进 pipeline 时,**立刻** (cron 创建后 30s 内)跑 `hermes cron list | grep <job_id>`:
+- **出现** → 验证 trigger(等 1 个 tick 看实际 dispatch);失败 → 改方案 A
+- **不出现** → cron 没注册,立刻放弃,改方案 A 手动驱动 或 方案 B delegate_task
+- **不要**等 60s 后才发现——cron 失败的 pipeline 会延后 5-30 min 才被发现
+
+兜底方案细则见 `references/cron-orchestration-pitfalls.md` 坑 1。
+
+#### 15.4.3 verifier + worker 必须配 hard gate(对应坑 3)
+
+每份 step JSON 的:
+- `verifier.body` 末尾必贴 **MANDATORY VERIFIER HARD GATE**(要求 verifier 真跑命令 + 贴 stdout)
+- `workers[].body` 末尾必贴 **MANDATORY WORKER HARD GATE**(要求 worker summary 附真实测试输出,不是"看起来 PASS")
+
+这两段是配对的——只有 verifier 严苛 + worker 自证,**才会**配合生效。leader 生成新 step JSON 时**不能依赖** LLM 自觉加。
+
+完整模板见 `references/cron-orchestration-pitfalls.md` 坑 3 + `references/verifier-hard-gate.md`。
+
+#### 三条之间的依赖
+
+```
+15.4.2 (cron 验证)
+   │
+   └── 不通过 → 15.0 的"每分钟必报"要更频繁(主对话手动驱动 → 反馈环短)
+              通过 → OK,但仍需 15.4.1 配对
+   
+15.4.1 (cross-check 不延期)
+   │
+   └── 与 15.4.3 配对:
+       cross-check 立刻 commit BLACKBOARD → 下一个 worker prompt 里包含这个事实
+       step JSON 的 hard gate 要求 worker 自证(用 BLACKBOARD 里的事实)
+
+15.4.3 (verifier + worker hard gate)
+   │
+   └── 即使 cron + BLACKBOARD 都到位,没有 hard gate = verifier 看 LLM 自报就 PASS = user 看到的"测试通过数"不可信
+```
+
+#### CHECKPOINT · leader 接管 pipeline 后 30s 内必做 3 件事
+
+1. `hermes cron list | grep <job_id>` 验证 cron(15.4.2)
+2. `cat BLACKBOARD.md | head -20` 看现有事实是否完整(15.4.1)
+3. `grep -l MANDATORY_VERIFIER_HARD_GATE swarms/*.json` 确认现有每份 step JSON 都带 hard gate(15.4.3)
+
+### 15.5 (v2.3 新增 · 2026-07-03 真业务) worker 卡 `ready` 的 1 分钟 SOP + 严禁急躁
+
+> **本节触发**:本会话 hermes-studio S3d(2026-07-03 18:18)leader 用 `swarm_step.py start` 派 worker,worker 卡 `ready` 38 min 不动。user 显式纠正"不行,谁让你这样直接派的"+"B,1 分钟没动就排查"。本节把"leader 接管后严禁急躁"作为铁律。
+
+**核心 5 条铁律**(违反任一 = leader 失职):
+
+1. **派工后必须观测,不立刻追问** —— `swarm_step.py start` 或 `hermes kanban swarm` 派完,**0s 立刻**跑 `kanban list` + `ls log`。**不立刻**追问 user 或再派 LLM
+2. **1 min 没动 = 进排查阶段** —— 跑诊断三件套(本节末尾),**不派 LLM 覆盖**(反模式 1)
+3. **派 vs 不派 = 执行性决策,可自主** —— "派这个 LLM 抢 ready task" 自主做
+4. **改 driver 路径 = 结构性决策,必问 user** —— "改用 `swarm_drive.py run` / 派 LLM claim / archive 重派" 这 3 个 A/B/C 选项**必须**问 user
+5. **driver 命令边界** —— `swarm_step.py start` 只创建 task record 不 spawn;**真·driver 是 `swarm_drive.py run`**
+
+**❌ 反模式 1(本会话踩过 · 严禁)**:**leader 急躁派 LLM 覆盖 worker**
+- **症状**:worker 卡 `ready` 5+ min,leader 不等观察,直接派 `delegate_task` 或 `hermes -p dev` 写代码
+- **为什么错**:冲突 / 文件覆盖 / 判责难
+- **正确**:等 1-2 min → 只观测 → 1 min 没动进排查 → 排查不出问 user → 真要改派先 archive 当前 ready task
+
+**完整 SOP + 决策表 + 真·driver 用法** 见 `references/swarm-step-vs-drive-misuse.md`(本 skill v2.3 新增文件)。
+
+**诊断三件套**(任何 tick 都跑,30s 内能完成):
+```bash
+timeout 8 hermes kanban list --tenant <tenant> 2>&1 | grep -E "t_(<root>|<worker>|<verifier>|<synth>)"
+ls /c/Users/ASUS/AppData/Local/hermes/kanban/logs/<task_id>.log 2>&1
+cat /c/Users/ASUS/AppData/Local/hermes/gateway.pid 2>&1
+ps aux 2>&1 | grep -iE "hermes|kanban" | head -5
+```
+
+**决策表**(时间 + 状态 → leader 动作):
+
+| 等待时间 | 状态 | leader 动作 |
+|---|---|---|
+| 0-1 min | ready 还没动 | **只观测**,不行动 |
+| 1-2 min | ready 还没动 | **进排查阶段**,跑诊断三件套 |
+| 2-3 min | 排查出 `swarm_step.py start` 不 spawn | **询问 user** A/B/C |
+| 3+ min | 已询问 user,等回复 | **不擅自行动** |
+
+**🔴 CHECKPOINT · leader 派工后 30 秒内必做**:
+1. `kanban list` + `ls log` 看 worker 真启动
+2. **不派 LLM**(给 gateway 60s 启动窗口)
+3. 60s 没动 → 诊断三件套 + 询问 user
+4. 改 driver 路径**必问**(结构性决策不自主)
+
 

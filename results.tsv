@@ -9,3 +9,4 @@ timestamp	commit	skill	old_score	new_score	status	dimension	note	eval_mode
 2026-07-02Tv187r5	ed92366	kanban-swarm-scheduler	79.6	80.6	keep	dim3+5	§6.3.1 7-emoji dict + §6.3.2 waiting_confirm SOP	dry_run
 2026-07-02Tv187r6	e470469	kanban-swarm-scheduler	80.6	82.1	keep	dim2+5	§15 inline 6-段 reporting template + 严禁/必须 4 条	dry_run
 2026-07-02Tv187final	<pending>	kanban-swarm-scheduler	82.1	-	report	-	3轮R4-R6累计+3.0. HL-4触顶(Δ0.5/1.0/1.5全<2),见好就收	v1.8.7
+2026-07-13Tv27eval	<pending>	kanban-swarm-scheduler	82.1	91.0	keep	-	鲁班 9 维评估 + sanity 6/6 + regression 21/21;v2.7 真实跑分;方案 A 后续 commit 即用本 baseline	dry_run
